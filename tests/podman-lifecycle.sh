@@ -46,6 +46,14 @@ if "${agent[@]}" artifact read "$b" report.txt > "$scratch/other"; then
     exit 1
 fi
 test ! -s "$scratch/other"
+printf '\000\377\012soulsteads' > "$scratch/binary-expected"
+"${agent[@]}" exec "$a" -- /bin/sh -c 'printf "\000\377\012soulsteads" > binary.dat'
+"${agent[@]}" artifact export "$a" binary.dat | cmp - "$scratch/binary-expected"
+if "${agent[@]}" artifact export "$b" binary.dat > "$scratch/other-export"; then
+    echo "unexpectedly read another workspace's binary artifact" >&2
+    exit 1
+fi
+test ! -s "$scratch/other-export"
 "${agent[@]}" stop "$a"
 "${agent[@]}" stop "$a"
 "${agent[@]}" status "$a" | grep -Fx "$a: stopped"
@@ -63,6 +71,7 @@ fi
 "${agent[@]}" start "$a"
 "${agent[@]}" artifact read "$a" report.txt | cmp - "$scratch/before"
 "${agent[@]}" artifact read "$a" input.csv | cmp - "$scratch/input.csv"
+"${agent[@]}" artifact export "$a" binary.dat | cmp - "$scratch/binary-expected"
 test "$("${engine[@]}" container inspect -f '{{.HostConfig.NetworkMode}}' "soulsteads-ac-$a")" = none
 timeout 60s python3 tests/mcp-smoke.py "$bin" "$a" "$runtime"
 

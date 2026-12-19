@@ -25,6 +25,7 @@ Usage (prefix a command with --runtime docker to use rootless Docker):
   agent-computer exec <workspace> -- <command> [args...]
   agent-computer mcp <workspace> [--allow-exec] [--allow-browser] [--read-artifact <filename>]
   agent-computer artifact read <workspace> <filename>
+  agent-computer artifact export <workspace> <filename> > local-file
   agent-computer artifact import <workspace> <filename> < local-file
   agent-computer browser status <workspace>
   agent-computer browser render <workspace> <profile> <file.html>
@@ -199,6 +200,15 @@ fn guest_exec_with_input(
     argv: &[&str],
     input: Option<Vec<u8>>,
 ) -> Result<GuestResult> {
+    guest_exec_with_limits(workspace, argv, input, MAX_OUTPUT)
+}
+
+fn guest_exec_with_limits(
+    workspace: &Workspace,
+    argv: &[&str],
+    input: Option<Vec<u8>>,
+    output_limit: usize,
+) -> Result<GuestResult> {
     if !args_within_limits(argv) {
         return Err("invalid or oversized guest command arguments".into());
     }
@@ -244,7 +254,7 @@ fn guest_exec_with_input(
     let (out_tx, out_rx) = mpsc::sync_channel(1);
     let (err_tx, err_rx) = mpsc::sync_channel(1);
     thread::spawn(move || {
-        let _ = out_tx.send(drain(out, MAX_OUTPUT));
+        let _ = out_tx.send(drain(out, output_limit));
     });
     thread::spawn(move || {
         let _ = err_tx.send(drain(err, MAX_OUTPUT));
@@ -398,6 +408,21 @@ fn run(args: &[String]) -> Result<u8> {
             io::stdout()
                 .lock()
                 .write_all(content.as_bytes())
+                .map_err(|e| format!("could not write artifact: {e}"))?;
+        }
+        ["artifact", "export", id, name] => {
+            artifact::validate_name(name)?;
+            if std::io::IsTerminal::is_terminal(&io::stdout()) {
+                return Err(
+                    "redirect artifact bytes to a file or pipe; terminal output is refused".into(),
+                );
+            }
+            let workspace = Workspace::new(id, runtime)?;
+            runtime.doctor()?;
+            let bytes = artifact::export(&workspace, name)?;
+            io::stdout()
+                .lock()
+                .write_all(&bytes)
                 .map_err(|e| format!("could not write artifact: {e}"))?;
         }
         ["browser", "status", id] => {

@@ -1,5 +1,5 @@
-//! Transfer explicit bounded UTF-8 files at the workspace boundary.
-use super::{MAX_OUTPUT, Result, Workspace, guest_exec, guest_exec_with_input};
+//! Transfer explicitly selected, bounded files at the workspace boundary.
+use super::{MAX_OUTPUT, Result, Workspace, guest_exec_with_input, guest_exec_with_limits};
 use std::io::Read;
 
 pub(super) fn validate_name(name: &str) -> Result<()> {
@@ -21,19 +21,43 @@ file="/workspace/$1"
 exec 3<"$file" || exit 66
 fd="/proc/$$/fd/3"
 [ -f "$fd" ] && [ "$(/bin/readlink "$fd")" = "$file" ] || exit 66
-exec /bin/head -c 32769 <&3
+exec /bin/head -c "$2" <&3
 "#;
 
-pub(super) fn read(workspace: &Workspace, name: &str) -> Result<String> {
+fn read_bytes(workspace: &Workspace, name: &str, limit: usize, cap_name: &str) -> Result<Vec<u8>> {
     validate_name(name)?;
-    let result = guest_exec(workspace, &["/bin/sh", "-c", READ, "artifact-read", name])?;
+    let one_past_limit = (limit + 1).to_string();
+    let result = guest_exec_with_limits(
+        workspace,
+        &[
+            "/bin/sh",
+            "-c",
+            READ,
+            "artifact-read",
+            name,
+            &one_past_limit,
+        ],
+        None,
+        limit,
+    )?;
     if result.code != 0 {
         return Err("cannot read the approved artifact as a regular workspace file".into());
     }
     if result.truncated {
-        return Err("artifact exceeds the 32 KiB text limit; no partial content returned".into());
+        return Err(format!(
+            "artifact exceeds the {cap_name} limit; no partial content returned"
+        ));
     }
-    String::from_utf8(result.out).map_err(|_| "artifact is not valid UTF-8".into())
+    Ok(result.out)
+}
+
+pub(super) fn read(workspace: &Workspace, name: &str) -> Result<String> {
+    String::from_utf8(read_bytes(workspace, name, MAX_OUTPUT, "32 KiB text")?)
+        .map_err(|_| "artifact is not valid UTF-8".into())
+}
+
+pub(super) fn export(workspace: &Workspace, name: &str) -> Result<Vec<u8>> {
+    read_bytes(workspace, name, 2 * 1024 * 1024, "2 MiB export")
 }
 
 /// Consume at most one byte beyond the limit, before starting any guest command.

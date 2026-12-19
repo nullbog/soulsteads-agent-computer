@@ -50,7 +50,9 @@ Use a trusted image with `/bin/mktemp`, `/bin/cat`, `/bin/wc`, `/bin/ln` with `-
 
 An operator can run `agent-computer artifact read example report.txt` to retrieve the exact UTF-8 bytes of a saved report. To let a new MCP session read just that file without giving it command access, configure `["mcp", "example", "--read-artifact", "report.txt"]` and call `artifact_read` with no arguments. Start the workspace first if it is stopped. The file remains on the workspace volume; reading it does not run the original job again.
 
-Use a guest image with `/bin/sh`, `/bin/readlink`, and `/bin/head`. This preview accepts a single regular file in the workspace root, up to 32 KiB. Links, directories, binary files, and paths outside the workspace are refused. The grant is for a filename, not an immutable snapshot; treat its contents as untrusted data and do not grant access to secrets.
+For a binary file such as a PNG or PDF, run `agent-computer artifact export example report.png > report.png` from your terminal. This operator-only command returns up to 2 MiB of exact bytes and does not expose binary reads to MCP. Choose a new local output filename; your shell opens it before Agent Computer runs.
+
+Use a guest image with `/bin/sh`, `/bin/readlink`, and `/bin/head`. Each command accepts a single regular file in the workspace root. Links, directories, and paths outside the workspace are refused. Text reads and imports still require UTF-8 and are limited to 32 KiB. The grant is for a filename, not an immutable snapshot; treat its contents as untrusted data and do not grant access to secrets.
 
 ## Work with a browser inside the computer
 

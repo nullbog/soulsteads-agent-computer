@@ -185,6 +185,9 @@ else:
         guest.mkdir()
         (guest / "report.txt").write_bytes("report:v1\nnaïve\n".encode())
         (guest / "bad.txt").write_bytes(b"\xff")
+        binary_artifact = (bytes(range(256)) * 8192)
+        (guest / "binary.dat").write_bytes(binary_artifact)
+        (guest / "oversized.dat").write_bytes(binary_artifact + b"x")
         (guest / "large.txt").write_bytes(b"." * 32769)
         (guest / "at-limit.txt").write_bytes(b"." * 32768)
         (Path(root) / "outside.txt").write_text("do not read")
@@ -202,6 +205,29 @@ else:
         command = [binary, "artifact", "read", "example", "report.txt"]
         read = subprocess.run(command, env=env, check=True, stdout=subprocess.PIPE)
         assert read.stdout == (guest / "report.txt").read_bytes()
+        def export(name):
+            return subprocess.run([binary, "artifact", "export", "example", name],
+                                  env=env, capture_output=True)
+
+        exact = export("binary.dat")
+        assert exact.returncode == 0 and exact.stdout == binary_artifact, exact.stderr
+        assert export("bad.txt").stdout == b"\xff"
+        for name in ("oversized.dat", "absent.dat", "nested", "link.txt", "pipe.txt",
+                     "../outside.txt"):
+            failed = export(name)
+            assert failed.returncode and not failed.stdout, name
+        assert b"2 MiB export" in export("oversized.dat").stderr
+        refused = subprocess.run(command[:-1] + ["binary.dat"], env=env, capture_output=True)
+        assert refused.returncode and not refused.stdout
+        master, slave = os.openpty()
+        try:
+            refused = subprocess.run([binary, "artifact", "export", "example", "binary.dat"],
+                                     stdout=slave, stderr=subprocess.PIPE, env=env)
+            assert refused.returncode and b"terminal output is refused" in refused.stderr
+        finally:
+            os.close(slave)
+            os.close(master)
+        session(binary, "example", env, artifact="binary.dat")
         def imported(name, data, *, fault=False):
             return subprocess.run([binary, "artifact", "import", "example", name],
                                   env=env | ({"AC_FIXTURE_SHORT_INPUT": "1"} if fault else {}),
@@ -226,6 +252,8 @@ else:
         assert (guest / "limit.txt").read_bytes() == b"a" * 32768
         assert imported("empty.txt", b"").returncode == 0
         assert (guest / "empty.txt").read_bytes() == b""
+        empty = export("empty.txt")
+        assert empty.returncode == 0 and empty.stdout == b""
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=2) as pool:
             races = list(pool.map(lambda d: imported("race.txt", d).returncode, [b"one", b"two"]))
