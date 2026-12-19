@@ -1,0 +1,40 @@
+name: Native package smoke
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package and reinstall (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-15]
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup toolchain install 1.85.1 --profile minimal
+      - run: cargo +1.85.1 test --locked
+      - run: cargo +1.85.1 build --locked --release
+      - name: Package and verify the same native binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(target/release/agent-computer --version)
+          tag="v${version#agent-computer }"
+          tmp=$(mktemp -d)
+          trap 'rm -rf -- "$tmp"' EXIT
+          archive=$(bash packaging/package-release.sh "$tag" target/release/agent-computer LICENSE dist)
+          cp "$archive.sha256" dist/SHA256SUMS
+          bash install.sh --version "$tag" --release-dir "$PWD/dist" --bin-dir "$tmp/bin"
+          cmp target/release/agent-computer "$tmp/bin/agent-computer"
+          test "$("$tmp/bin/agent-computer" --version)" = "$version"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-computer-${{ matrix.runner }}
+          path: dist/
+          if-no-files-found: error
