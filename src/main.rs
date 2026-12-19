@@ -25,6 +25,7 @@ Usage (prefix a command with --runtime docker to use rootless Docker):
   agent-computer exec <workspace> -- <command> [args...]
   agent-computer mcp <workspace> [--allow-exec] [--allow-browser] [--read-artifact <filename>]
   agent-computer artifact read <workspace> <filename>
+  agent-computer artifact import <workspace> <filename> < local-file
   agent-computer browser status <workspace>
   agent-computer browser render <workspace> <profile> <file.html>
 
@@ -190,6 +191,14 @@ fn args_within_limits(argv: &[&str]) -> bool {
 }
 
 fn guest_exec(workspace: &Workspace, argv: &[&str]) -> Result<GuestResult> {
+    guest_exec_with_input(workspace, argv, None)
+}
+
+fn guest_exec_with_input(
+    workspace: &Workspace,
+    argv: &[&str],
+    input: Option<Vec<u8>>,
+) -> Result<GuestResult> {
     if !args_within_limits(argv) {
         return Err("invalid or oversized guest command arguments".into());
     }
@@ -199,8 +208,9 @@ fn guest_exec(workspace: &Workspace, argv: &[&str]) -> Result<GuestResult> {
     let mut child = workspace
         .runtime
         .command()?
+        .arg("exec")
+        .args(input.is_some().then_some("-i"))
         .args([
-            "exec",
             "--user=1000:1000",
             "--workdir=/workspace",
             &workspace.container,
@@ -210,11 +220,25 @@ fn guest_exec(workspace: &Workspace, argv: &[&str]) -> Result<GuestResult> {
             "30",
         ])
         .args(argv)
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("could not launch runtime exec: {e}"))?;
+    let input_done = input.map(|data| {
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        let (tx, rx) = mpsc::sync_channel(1);
+        thread::spawn(move || {
+            let sent = stdin.write_all(&data);
+            drop(stdin);
+            let _ = tx.send(sent);
+        });
+        rx
+    });
     let out = child.stdout.take().expect("piped stdout");
     let err = child.stderr.take().expect("piped stderr");
     let (out_tx, out_rx) = mpsc::sync_channel(1);
@@ -255,6 +279,16 @@ fn guest_exec(workspace: &Workspace, argv: &[&str]) -> Result<GuestResult> {
         .code()
         .and_then(|c| u8::try_from(c).ok())
         .ok_or(unknown)?;
+    if let Some(input_done) = input_done {
+        let sent = input_done
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|_| unknown)?;
+        if code == 0 && sent.is_err() {
+            return Err(
+                "guest input was not fully delivered; inspect the artifact before retrying".into(),
+            );
+        }
+    }
     Ok(GuestResult {
         code,
         out,
@@ -347,6 +381,14 @@ fn run(args: &[String]) -> Result<u8> {
             let workspace = Workspace::new(id, runtime)?;
             runtime.doctor()?;
             mcp::serve(&workspace, allow_exec, allow_browser, artifact)?;
+        }
+        ["artifact", "import", id, name] => {
+            artifact::validate_name(name)?;
+            let workspace = Workspace::new(id, runtime)?;
+            let input = artifact::bounded_text(io::stdin().lock())?;
+            runtime.doctor()?;
+            artifact::import(&workspace, name, input)?;
+            println!("imported: {name}");
         }
         ["artifact", "read", id, name] => {
             artifact::validate_name(name)?;

@@ -30,7 +30,14 @@ trap 'cleanup; rm -rf "$scratch"' EXIT
 "${agent[@]}" start "$a"
 "${agent[@]}" start "$b"
 "${agent[@]}" status "$a" | grep -Fx "$a: running"
-"${agent[@]}" exec "$a" -- /bin/sh -c 'test "$(id -u)" = 1000 && printf "report:v1\n" > /workspace/report.txt'
+printf 'item,total\nreport,1\n' > "$scratch/input.csv"
+"${agent[@]}" artifact import "$a" input.csv < "$scratch/input.csv"
+if "${agent[@]}" artifact import "$a" input.csv < /dev/null; then
+    echo "artifact import unexpectedly replaced the original" >&2
+    exit 1
+fi
+"${agent[@]}" artifact read "$a" input.csv | cmp - "$scratch/input.csv"
+"${agent[@]}" exec "$a" -- /bin/sh -c 'test "$(id -u)" = 1000 && { IFS= read -r header && IFS=, read -r item total && printf "%s:v%s\n" "$item" "$total"; } < input.csv > report.txt'
 "${agent[@]}" exec "$b" -- /bin/sh -c 'test ! -e /workspace/report.txt'
 "${agent[@]}" artifact read "$a" report.txt > "$scratch/before"
 printf 'report:v1\n' | cmp - "$scratch/before"
@@ -55,6 +62,7 @@ fi
 "${agent[@]}" init "$a" "$image"
 "${agent[@]}" start "$a"
 "${agent[@]}" artifact read "$a" report.txt | cmp - "$scratch/before"
+"${agent[@]}" artifact read "$a" input.csv | cmp - "$scratch/input.csv"
 test "$("${engine[@]}" container inspect -f '{{.HostConfig.NetworkMode}}' "soulsteads-ac-$a")" = none
 timeout 60s python3 tests/mcp-smoke.py "$bin" "$a" "$runtime"
 

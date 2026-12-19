@@ -156,6 +156,7 @@ else:
         p.write_text(
             '#!/bin/sh\n'
             '[ "$1" = --remote=false ] || exit 41\nshift\n'
+            'if [ "$1" = exec ] && [ "$2" = -i ] && [ "${13}" = artifact-import ]; then shift 11; exec python3 "$AC_ARTIFACT_FIXTURE" "$@"; fi\n'
             'if [ "$1" = exec ] && [ "$2" = -i ]; then shift 2; exec python3 "$AC_FAKE_CHROMIUM" "$@"; fi\n'
             'if [ "$1" = exec ] && [ "${12}" = artifact-read ]; then shift 10; exec python3 "$AC_ARTIFACT_FIXTURE" "$@"; fi\n'
             'case "$* " in\n'
@@ -192,6 +193,36 @@ else:
         command = [binary, "artifact", "read", "example", "report.txt"]
         read = subprocess.run(command, env=env, check=True, stdout=subprocess.PIPE)
         assert read.stdout == (guest / "report.txt").read_bytes()
+        def imported(name, data, *, fault=False):
+            return subprocess.run([binary, "artifact", "import", "example", name],
+                                  env=env | ({"AC_FIXTURE_SHORT_INPUT": "1"} if fault else {}),
+                                  input=data, capture_output=True)
+
+        data = "item,total\npiñata,42\n".encode()
+        assert imported("input.csv", data).returncode == 0
+        assert (guest / "input.csv").read_bytes() == data
+        assert imported("input.csv", b"different").returncode != 0
+        assert (guest / "input.csv").read_bytes() == data
+        for name in ["link.txt", "nested", "../outside.txt", "pipe.txt"]:
+            r = imported(name, b"overwrite")
+            assert r.returncode and not r.stdout
+        assert (Path(root) / "outside.txt").read_text() == "do not read"
+        assert not list((guest / "nested").iterdir())
+        assert imported("too-big.txt", b"a" * 32769).returncode
+        assert imported("bad-input.txt", b"\xff").returncode
+        assert imported("interrupted.txt", data, fault=True).returncode
+        assert not (guest / "interrupted.txt").exists()
+        assert not (guest / "too-big.txt").exists() and not (guest / "bad-input.txt").exists()
+        assert imported("limit.txt", b"a" * 32768).returncode == 0
+        assert (guest / "limit.txt").read_bytes() == b"a" * 32768
+        assert imported("empty.txt", b"").returncode == 0
+        assert (guest / "empty.txt").read_bytes() == b""
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            races = list(pool.map(lambda d: imported("race.txt", d).returncode, [b"one", b"two"]))
+        assert sum(code == 0 for code in races) == 1
+        assert (guest / "race.txt").read_bytes() == (b"one" if races[0] == 0 else b"two")
+        assert not list(guest.glob(".agent-computer-import.*"))
         invalid = subprocess.run(command[:-1] + ["../outside.txt"], env=env, capture_output=True)
         assert invalid.returncode and not invalid.stdout
         session(binary, "example", env, allow_exec=True)

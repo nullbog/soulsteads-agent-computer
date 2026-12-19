@@ -1,5 +1,6 @@
-//! Read one explicitly approved UTF-8 file from the bound workspace.
-use super::{Result, Workspace, guest_exec};
+//! Transfer explicit bounded UTF-8 files at the workspace boundary.
+use super::{MAX_OUTPUT, Result, Workspace, guest_exec, guest_exec_with_input};
+use std::io::Read;
 
 pub(super) fn validate_name(name: &str) -> Result<()> {
     if name.is_empty()
@@ -33,6 +34,60 @@ pub(super) fn read(workspace: &Workspace, name: &str) -> Result<String> {
         return Err("artifact exceeds the 32 KiB text limit; no partial content returned".into());
     }
     String::from_utf8(result.out).map_err(|_| "artifact is not valid UTF-8".into())
+}
+
+/// Consume at most one byte beyond the limit, before starting any guest command.
+pub(super) fn bounded_text(input: impl Read) -> Result<Vec<u8>> {
+    let mut data = Vec::new();
+    input
+        .take(MAX_OUTPUT as u64 + 1)
+        .read_to_end(&mut data)
+        .map_err(|e| format!("could not read artifact stdin: {e}"))?;
+    if data.len() > MAX_OUTPUT {
+        return Err("artifact exceeds the 32 KiB text limit".into());
+    }
+    std::str::from_utf8(&data).map_err(|_| "artifact is not valid UTF-8")?;
+    Ok(data)
+}
+
+const IMPORT: &str = r#"
+umask 077
+file="/workspace/$1"
+tmp=$(/bin/mktemp -d /workspace/.agent-computer-import.XXXXXXXX) || exit 74
+trap '/bin/rm -f -- "$tmp/data"; /bin/rmdir -- "$tmp"' EXIT
+/bin/cat >"$tmp/data" || exit 74
+actual=$(/bin/wc -c <"$tmp/data") || exit 74
+[ "$actual" -eq "$2" ] || exit 74
+# A hard link on the same workspace volume publishes the completed file
+# without replacing an existing file or following an existing target directory.
+# The staging link is removed on exit.
+if ! /bin/ln -T -- "$tmp/data" "$file"; then
+    if [ -e "$file" ] || [ -L "$file" ]; then exit 73; fi
+    exit 74
+fi
+"#;
+
+pub(super) fn import(workspace: &Workspace, name: &str, data: Vec<u8>) -> Result<()> {
+    validate_name(name)?;
+    let expected_size = data.len().to_string();
+    let result = guest_exec_with_input(
+        workspace,
+        &[
+            "/bin/sh",
+            "-c",
+            IMPORT,
+            "artifact-import",
+            name,
+            &expected_size,
+        ],
+        Some(data),
+    )?;
+    match result.code {
+        0 => Ok(()),
+        73 => Err("artifact already exists; import did not replace it".into()),
+        124 | 125 | 137 | 143 => Err("artifact import outcome unknown; inspect the workspace before retrying".into()),
+        _ => Err("could not publish the artifact; inspect the workspace and check the guest image utilities".into()),
+    }
 }
 
 #[cfg(test)]

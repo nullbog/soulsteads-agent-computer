@@ -42,7 +42,11 @@ The adapter uses the [official Rust MCP SDK](https://github.com/modelcontextprot
 
 The adapter has no network listener. It is intended for a trusted local operator, not remote or mutually untrusted tenants. A timeout or disconnect can leave partial guest effects; inspect the workspace before retrying.
 
-## Retrieve a saved report
+## Bring an input file in and retrieve a saved report
+
+From your local terminal, use `agent-computer artifact import example input.csv < input.csv`. This copies one UTF-8 file (up to 32 KiB) into the workspace by name, without mounting a host folder or replacing existing files. This is an operator CLI action, not an MCP tool. Do not use it to pass credentials. If a transfer is interrupted, check the workspace before retrying.
+
+Use a trusted image with `/bin/mktemp`, `/bin/cat`, `/bin/wc`, `/bin/ln` with `-T`, and standard cleanup utilities for import.
 
 An operator can run `agent-computer artifact read example report.txt` to retrieve the exact UTF-8 bytes of a saved report. To let a new MCP session read just that file without giving it command access, configure `["mcp", "example", "--read-artifact", "report.txt"]` and call `artifact_read` with no arguments. Start the workspace first if it is stopped. The file remains on the workspace volume; reading it does not run the original job again.
 
