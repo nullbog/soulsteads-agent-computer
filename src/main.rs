@@ -1,4 +1,5 @@
 mod browser;
+mod browser_session;
 mod mcp;
 mod runtime;
 

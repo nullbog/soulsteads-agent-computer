@@ -46,4 +46,14 @@ The adapter has no network listener. It is intended for a trusted local operator
 
 Use a trusted workspace image containing `/usr/bin/chromium`. Check it with `agent-computer browser status example`. For a local `report.html`, use `agent-computer browser render example reports report.html`. Chromium launches with its own named profile under the workspace, renders the local file, and exits. It returns bounded DOM output and uses no remote debugging listener. The browser's sandbox remains enabled; if an image cannot launch with the sandbox, this command reports the failure.
 
-To expose these two operations over MCP, explicitly pass `--allow-browser` after the workspace name in the MCP arguments. This does not enable the general guest command tool. The browser preview is offline and cannot manage live tabs or take over the desktop yet.
+For interactive control, pass `--allow-browser` after the workspace name in the MCP arguments. This does not enable the general guest command tool:
+
+| Tool | What it does |
+| --- | --- |
+| `browser_open` | Open one live Chromium page using a named profile and a workspace HTML filename. |
+| `browser_inspect` | Return the title, URL, focus, viewport, and a bounded accessibility tree. |
+| `browser_screenshot` | Return a 1024×768 viewport PNG as MCP image content. |
+| `browser_click`, `browser_type`, `browser_scroll` | Click viewport coordinates, insert text at focus, or scroll. |
+| `browser_navigate`, `browser_close` | Open another workspace HTML file in the same page, or close Chromium. |
+
+The live page is scoped to one MCP connection. Its browser profile stays on the workspace volume. Controls use a private DevTools pipe with no listening port, no host browser profile, and no disabled Chromium sandbox. This is an offline local-file preview; multiple tabs, public web browsing, and desktop takeover are not included.

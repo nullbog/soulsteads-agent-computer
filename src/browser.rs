@@ -1,13 +1,13 @@
 //! Agent Computer's first browser slice: an offline, sandboxed Chromium run.
 use super::{GuestResult, Result, Workspace, guest_exec};
 
-const CHROMIUM: &str = "/usr/bin/chromium";
+pub(super) const CHROMIUM: &str = "/usr/bin/chromium";
 
 pub(super) fn probe(w: &Workspace) -> Result<GuestResult> {
     guest_exec(w, &[CHROMIUM, "--version"])
 }
 
-fn local_file(file: &str) -> Result<String> {
+pub(super) fn local_file(file: &str) -> Result<String> {
     if file.len() > 96
         || !(file.ends_with(".html") || file.ends_with(".htm"))
         || !file
@@ -23,7 +23,7 @@ fn local_file(file: &str) -> Result<String> {
     Ok(format!("file:///workspace/{file}"))
 }
 
-fn profile_path(profile: &str) -> Result<String> {
+pub(super) fn profile_path(profile: &str) -> Result<String> {
     if profile.len() > 32
         || !profile
             .as_bytes()

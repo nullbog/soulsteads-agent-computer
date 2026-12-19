@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Optional real Chromium protocol smoke: supply an installed Chromium binary.
+
+Run in a disposable network-off namespace. This verifies Chromium's pipe and
+methods directly, separately from the full Podman/Docker workspace integration.
+"""
+import base64
+import json
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+
+binary = str(Path(sys.argv[1]).resolve())
+with tempfile.TemporaryDirectory() as folder:
+    folder = Path(folder)
+    html = folder / "fixture.html"
+    html.write_text('<title>Agent Computer fixture</title><label for="q">Report filter</label>'
+                    '<input id="q" style="position:absolute;left:20px;top:48px;width:200px">')
+    with subprocess.Popen(
+        ["/bin/sh", "-c", 'exec "$@" 3<&0 4>&1 1>&2', "browser-smoke", binary,
+         "--headless", "--no-first-run", "--remote-debugging-pipe",
+         "--disable-background-networking", f"--user-data-dir={folder / 'profile'}", "about:blank"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    ) as child:
+        sequence = 0
+        attached = None
+
+        def call(method, params=None, page=True):
+            global sequence
+            sequence += 1
+            msg = {"id": sequence, "method": method, "params": params or {}}
+            if page:
+                msg["sessionId"] = attached
+            child.stdin.write(json.dumps(msg).encode() + b"\0")
+            child.stdin.flush()
+            while True:
+                frame = bytearray()
+                while (byte := child.stdout.read(1)) != b"\0":
+                    assert byte, f"Chromium closed while handling {method}"
+                    frame.extend(byte)
+                    assert len(frame) <= 2 * 1024 * 1024, f"oversized {method} response"
+                reply = json.loads(frame)
+                if reply.get("id") == sequence:
+                    assert "error" not in reply, reply
+                    return reply["result"]
+
+        tab = call("Target.createTarget", {"url": "about:blank"}, page=False)["targetId"]
+        attached = call("Target.attachToTarget", {"targetId": tab, "flatten": True}, page=False)["sessionId"]
+        call("Emulation.setDeviceMetricsOverride", {"width": 1024, "height": 768,
+                                                  "deviceScaleFactor": 1, "mobile": False})
+        assert "errorText" not in call("Page.navigate", {"url": html.as_uri()})
+        for _ in range(30):
+            status = call("Runtime.evaluate", {
+                "expression": "({title:document.title,url:location.href,state:document.readyState})",
+                "returnByValue": True,
+            })["result"]["value"]
+            if status["url"] == html.as_uri() and status["state"] == "complete":
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("fixture did not load")
+        assert status["title"] == "Agent Computer fixture"
+        nodes = call("Accessibility.getFullAXTree", {"depth": 4})["nodes"]
+        assert any(n.get("name", {}).get("value") == "Report filter" for n in nodes)
+        for action in ("mousePressed", "mouseReleased"):
+            call("Input.dispatchMouseEvent", {"type": action, "x": 42, "y": 56,
+                                             "button": "left", "clickCount": 1})
+        call("Input.insertText", {"text": "report-verified"})
+        value = call("Runtime.evaluate", {
+            "expression": "document.activeElement.value", "returnByValue": True,
+        })["result"]["value"]
+        assert value == "report-verified", value
+        call("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": 100, "y": 100,
+                                         "deltaX": 0, "deltaY": 100})
+        image = base64.b64decode(call("Page.captureScreenshot", {"format": "png",
+                                                                "captureBeyondViewport": False})["data"], validate=True)
+        assert image.startswith(b"\x89PNG\r\n\x1a\n")
+        assert struct.unpack(">II", image[16:24]) == (1024, 768)
+        try:
+            call("Browser.close", page=False)
+        except AssertionError as err:
+            if str(err) != "Chromium closed while handling Browser.close":
+                raise
+        assert child.wait(timeout=5) == 0
+print("Real Chromium verified: navigation, accessibility tree, click, typing, scroll, 1024x768 PNG, and close.")
