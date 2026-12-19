@@ -8,7 +8,13 @@ description: Use an operator-enrolled local Agent Computer to work on files and 
 Use the workspace the operator assigned. Never guess or change its name, enroll
 another workspace, ask for host access, or write outside the assigned task.
 
-For a trusted shell-enabled client, use:
+If the client exposes Agent Computer MCP tools, use `computer_status` to
+check its assigned workspace and `guest_run` to run a bounded command there.
+If `guest_run` is absent, the operator has not enabled it. Do not bypass
+that choice with a host shell. Only use the CLI instead when the operator
+has independently authorized a trusted shell-enabled client.
+
+For that CLI path, use:
 
 1. `agent-computer status NAME`. If stopped, ask the operator to start it.
 2. `agent-computer exec NAME -- /bin/ls -la` to inspect the existing workspace.

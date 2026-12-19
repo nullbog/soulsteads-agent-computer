@@ -1,3 +1,5 @@
+mod mcp;
+
 use std::env;
 use std::io::{self, Read, Write};
 use std::process::{Command, ExitCode, Output, Stdio};
@@ -15,6 +17,7 @@ Usage:
   agent-computer status <workspace>
   agent-computer stop <workspace>
   agent-computer exec <workspace> -- <command> [args...]
+  agent-computer mcp <workspace> [--allow-exec]
 
 Preload a trusted image with /bin/sleep and /bin/timeout before init. Nothing is pulled implicitly.
 Workspace names use up to 32 lowercase ASCII letters, digits, or hyphens.";
@@ -321,6 +324,11 @@ fn run(args: &[String]) -> Result<u8> {
             doctor()?;
             workspace.init(image)?;
             println!("enrolled: {id}");
+        }
+        ["mcp", id] | ["mcp", id, "--allow-exec"] => {
+            let workspace = Workspace::new(id)?;
+            doctor()?;
+            mcp::serve(&workspace, args.len() == 3)?;
         }
         ["exec", id, "--", argv @ ..] => {
             let workspace = Workspace::new(id)?;

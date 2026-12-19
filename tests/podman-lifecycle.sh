@@ -41,6 +41,7 @@ podman rm "soulsteads-ac-$a"
 "$bin" start "$a"
 test "$("$bin" exec "$a" -- /bin/cat /workspace/report.txt)" = 'report:v1'
 test "$(podman container inspect -f '{{.HostConfig.NetworkMode}}' "soulsteads-ac-$a")" = none
+timeout 60s python3 tests/mcp-smoke.py "$bin" "$a"
 
 # A preexisting name must not be adopted.
 podman volume create "soulsteads-ac-$foreign-data"

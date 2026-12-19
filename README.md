@@ -4,7 +4,7 @@ Give each agent its own computer. It can pick up where it left off, and you can 
 
 Agent Computer is planned as a standalone, self-hosted workspace built in Rust. Start with a rootless Linux container per agent, a workspace that survives restarts, and a small set of MCP tools. An optional skill teaches agents how to use those tools or the CLI. No Soulsteads harness or other companion service is required.
 
-**Status:** Early Linux developer preview. The lifecycle and bounded guest command CLI are implemented. The standalone MCP transport, desktop access, and a published release are not ready.
+**Status:** Early Linux developer preview. The local Linux lifecycle, bounded guest command CLI, and workspace-bound stdio MCP adapter are implemented. Desktop access and a published release are not ready.
 
 ## Try the lifecycle from source
 
@@ -29,3 +29,9 @@ For trusted shell-enabled agents, see the [Agent Computer skill](skills/agent-co
 The planned install paths are Homebrew and one root-level `install.sh`. Neither is available yet.
 
 See the [roadmap](ROADMAP.md) for what to build first and how to tell when it works.
+
+## Use it from an MCP client
+
+Configure a local stdio server by setting its command to the path to `agent-computer` and its arguments to `["mcp", "example"]`. This exposes only workspace status. When you want the agent to run commands, opt in with `["mcp", "example", "--allow-exec"]`. It cannot choose another workspace or provision one through MCP. Start the workspace with the operator CLI before assigning work.
+
+The adapter has no network listener. It is intended for a trusted local operator, not remote or mutually untrusted tenants. A timeout or disconnect can leave partial guest effects; inspect the workspace before retrying.
