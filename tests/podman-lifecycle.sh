@@ -10,16 +10,17 @@ case "$runtime" in
     *) printf 'Expected podman or docker\n' >&2; exit 2 ;;
 esac
 agent=("$bin" --runtime "$runtime")
-a="ci-a-$$"
-b="ci-b-$$"
-foreign="ci-foreign-$$"
+scratch=$(mktemp -d)
+nonce=$(printf '%s' "${scratch##*.}" | tr '[:upper:]' '[:lower:]')
+a="ci-a-$$-$nonce"
+b="ci-b-$$-$nonce"
+foreign="ci-foreign-$$-$nonce"
 function cleanup {
     for w in "$a" "$b" "$foreign"; do
         "${engine[@]}" rm -f "soulsteads-ac-$w" >/dev/null 2>&1 || true
         "${engine[@]}" volume rm "soulsteads-ac-$w-data" >/dev/null 2>&1 || true
     done
 }
-scratch=$(mktemp -d)
 trap 'cleanup; rm -rf "$scratch"' EXIT
 
 "${agent[@]}" doctor
@@ -46,6 +47,10 @@ if "${agent[@]}" artifact read "$b" report.txt > "$scratch/other"; then
     exit 1
 fi
 test ! -s "$scratch/other"
+if [ -n "${AC_MCP_SDK_PYTHON:-}" ]; then
+    "$AC_MCP_SDK_PYTHON" tests/mcp-sdk-smoke.py "$bin" "$a" --runtime "$runtime" --expect-report "$scratch/before"
+    "$AC_MCP_SDK_PYTHON" tests/mcp-sdk-smoke.py "$bin" "$b" --runtime "$runtime" --report-absent
+fi
 printf '\000\377\012soulsteads' > "$scratch/binary-expected"
 "${agent[@]}" artifact import "$a" binary.dat --binary < "$scratch/binary-expected"
 "${agent[@]}" artifact export "$a" binary.dat | cmp - "$scratch/binary-expected"
@@ -74,6 +79,11 @@ fi
 "${agent[@]}" artifact export "$a" binary.dat | cmp - "$scratch/binary-expected"
 test "$("${engine[@]}" container inspect -f '{{.HostConfig.NetworkMode}}' "soulsteads-ac-$a")" = none
 timeout 60s python3 tests/mcp-smoke.py "$bin" "$a" "$runtime"
+
+if [ -n "${AC_MCP_SDK_PYTHON:-}" ]; then
+    "$AC_MCP_SDK_PYTHON" tests/mcp-sdk-smoke.py "$bin" "$a" --runtime "$runtime" --expect-report "$scratch/before"
+    "$AC_MCP_SDK_PYTHON" tests/mcp-sdk-smoke.py "$bin" "$b" --runtime "$runtime" --report-absent
+fi
 
 # A preexisting name must not be adopted.
 "${engine[@]}" volume create "soulsteads-ac-$foreign-data"
