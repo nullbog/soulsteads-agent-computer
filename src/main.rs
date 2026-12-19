@@ -1,6 +1,7 @@
 mod artifact;
 mod browser;
 mod browser_session;
+mod job_receipt;
 mod mcp;
 mod runtime;
 
@@ -23,6 +24,8 @@ Usage (prefix a command with --runtime docker to use rootless Docker):
   agent-computer status <workspace>
   agent-computer stop <workspace>
   agent-computer exec <workspace> -- <command> [args...]
+  agent-computer job run <receipt-dir> <workspace> <job-id> -- <command> [args...]
+  agent-computer job status <receipt-dir> <workspace> <job-id>
   agent-computer mcp <workspace> [--allow-exec] [--allow-browser] [--read-artifact <filename>]
   agent-computer artifact read <workspace> <filename>
   agent-computer artifact export <workspace> <filename> > local-file
@@ -435,6 +438,29 @@ fn run(args: &[String]) -> Result<u8> {
             let workspace = Workspace::new(id, runtime)?;
             runtime.doctor()?;
             return print_guest(browser::render(&workspace, profile, file)?);
+        }
+        ["job", "status", root, id, job] => {
+            let workspace = Workspace::new(id, runtime)?;
+            println!(
+                "{}",
+                job_receipt::Receipt::new(root, &workspace, job)?.status()?
+            );
+        }
+        ["job", "run", root, id, job, "--", argv @ ..] => {
+            if !args_within_limits(argv) {
+                return Err("invalid or oversized guest command arguments".into());
+            }
+            let workspace = Workspace::new(id, runtime)?;
+            let receipt = job_receipt::Receipt::new(root, &workspace, job)?;
+            receipt.require_unused()?;
+            runtime.doctor()?;
+            if !workspace.running()? {
+                return Err("workspace is stopped; ask the operator to start it".into());
+            }
+            receipt.reserve()?;
+            let result = guest_exec(&workspace, argv)?;
+            receipt.record_exit(result.code)?;
+            return print_guest(result);
         }
         ["exec", id, "--", argv @ ..] => {
             let workspace = Workspace::new(id, runtime)?;

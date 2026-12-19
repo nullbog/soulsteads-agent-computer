@@ -42,6 +42,18 @@ The adapter uses the [official Rust MCP SDK](https://github.com/modelcontextprot
 
 The adapter has no network listener. It is intended for a trusted local operator, not remote or mutually untrusted tenants. A timeout or disconnect can leave partial guest effects; inspect the workspace before retrying.
 
+## Check a job after a disconnect
+
+The operator CLI can reserve a job ID before dispatch so reconnecting does not run it twice. Use a private directory on a local host filesystem, outside the workspace, and keep using the same directory, engine, workspace and job ID.
+
+```bash
+mkdir -m 700 "$HOME/agent-computer-receipts"
+agent-computer job run "$HOME/agent-computer-receipts" example report-1 -- /bin/ls -la
+agent-computer job status "$HOME/agent-computer-receipts" example report-1
+```
+
+Status does not contact the runtime. `runtime_exited` records the runtime command’s exit code, not proof that the intended output is correct. `outcome_unknown` means that no exit was recorded; the command may still be running, may have changed files, or may not have started. Inspect the workspace before deciding whether to start new work. Receipts store neither the command nor its output. Save files to the workspace and retrieve them as artifacts. Keep receipt directories on stable, operator-controlled storage; replacing or deleting one removes its no-replay history. This is not background execution or cancellation and adds no MCP permissions.
+
 ## Bring an input file in and retrieve a saved report
 
 From your local terminal, use `agent-computer artifact import example input.csv < input.csv`. This copies one UTF-8 file (up to 32 KiB) into the workspace by name, without mounting a host folder or replacing existing files. This is an operator CLI action, not an MCP tool. Do not use it to pass credentials. If a transfer is interrupted, check the workspace before retrying.
