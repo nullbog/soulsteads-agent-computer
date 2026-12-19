@@ -1,3 +1,4 @@
+mod browser;
 mod mcp;
 mod runtime;
 
@@ -20,22 +21,25 @@ Usage (prefix a command with --runtime docker to use rootless Docker):
   agent-computer status <workspace>
   agent-computer stop <workspace>
   agent-computer exec <workspace> -- <command> [args...]
-  agent-computer mcp <workspace> [--allow-exec]
+  agent-computer mcp <workspace> [--allow-exec] [--allow-browser]
+  agent-computer browser status <workspace>
+  agent-computer browser render <workspace> <profile> <file.html>
 
 Preload a trusted image with /bin/sleep and /bin/timeout before init (Docker also needs /bin/chown). Nothing is pulled implicitly.
 Workspace names use up to 32 lowercase ASCII letters, digits, or hyphens.";
 
 type Result<T> = std::result::Result<T, String>;
 
-struct Workspace<'a> {
-    id: &'a str,
+#[derive(Clone)]
+struct Workspace {
+    id: String,
     runtime: Runtime,
     container: String,
     volume: String,
 }
 
-impl<'a> Workspace<'a> {
-    fn new(id: &'a str, runtime: Runtime) -> Result<Self> {
+impl Workspace {
+    fn new(id: &str, runtime: Runtime) -> Result<Self> {
         let bytes = id.as_bytes();
         if bytes.is_empty()
             || bytes.len() > 32
@@ -47,7 +51,7 @@ impl<'a> Workspace<'a> {
             return Err("invalid workspace name; see --help".into());
         }
         Ok(Self {
-            id,
+            id: id.to_owned(),
             runtime,
             container: format!("soulsteads-ac-{id}"),
             volume: format!("soulsteads-ac-{id}-data"),
@@ -182,7 +186,7 @@ fn args_within_limits(argv: &[&str]) -> bool {
         && argv.iter().map(|s| s.len()).sum::<usize>() <= 16384
 }
 
-fn guest_exec(workspace: &Workspace<'_>, argv: &[&str]) -> Result<GuestResult> {
+fn guest_exec(workspace: &Workspace, argv: &[&str]) -> Result<GuestResult> {
     if !args_within_limits(argv) {
         return Err("invalid or oversized guest command arguments".into());
     }
@@ -282,6 +286,24 @@ fn validate_image(image: &str) -> Result<()> {
     Ok(())
 }
 
+fn print_guest(result: GuestResult) -> Result<u8> {
+    io::stdout()
+        .write_all(&result.out)
+        .map_err(|e| e.to_string())?;
+    io::stderr()
+        .write_all(&result.err)
+        .map_err(|e| e.to_string())?;
+    if result.truncated {
+        eprintln!("agent-computer: guest output truncated (32 KiB per stream)");
+    }
+    if matches!(result.code, 124 | 125 | 137 | 143) {
+        eprintln!(
+            "agent-computer: inspect workspace state before retrying a timed-out or interrupted command"
+        );
+    }
+    Ok(result.code)
+}
+
 fn run(args: &[String]) -> Result<u8> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     let (runtime, args) = match args.as_slice() {
@@ -302,30 +324,34 @@ fn run(args: &[String]) -> Result<u8> {
             workspace.init(image)?;
             println!("enrolled: {id}");
         }
-        ["mcp", id] | ["mcp", id, "--allow-exec"] => {
+        ["mcp", id, flags @ ..] => {
+            let mut allow_exec = false;
+            let mut allow_browser = false;
+            for flag in flags {
+                match *flag {
+                    "--allow-exec" if !allow_exec => allow_exec = true,
+                    "--allow-browser" if !allow_browser => allow_browser = true,
+                    _ => return Err("invalid or repeated MCP option; see --help".into()),
+                }
+            }
             let workspace = Workspace::new(id, runtime)?;
             runtime.doctor()?;
-            mcp::serve(&workspace, args.len() == 3)?;
+            mcp::serve(&workspace, allow_exec, allow_browser)?;
+        }
+        ["browser", "status", id] => {
+            let workspace = Workspace::new(id, runtime)?;
+            runtime.doctor()?;
+            return print_guest(browser::probe(&workspace)?);
+        }
+        ["browser", "render", id, profile, file] => {
+            let workspace = Workspace::new(id, runtime)?;
+            runtime.doctor()?;
+            return print_guest(browser::render(&workspace, profile, file)?);
         }
         ["exec", id, "--", argv @ ..] => {
             let workspace = Workspace::new(id, runtime)?;
             runtime.doctor()?;
-            let result = guest_exec(&workspace, argv)?;
-            io::stdout()
-                .write_all(&result.out)
-                .map_err(|e| e.to_string())?;
-            io::stderr()
-                .write_all(&result.err)
-                .map_err(|e| e.to_string())?;
-            if result.truncated {
-                eprintln!("agent-computer: guest output truncated (32 KiB per stream)");
-            }
-            if matches!(result.code, 124 | 125 | 137 | 143) {
-                eprintln!(
-                    "agent-computer: inspect workspace state before retrying a timed-out or interrupted command"
-                );
-            }
-            return Ok(result.code);
+            return print_guest(guest_exec(&workspace, argv)?);
         }
         [operation @ ("start" | "status" | "stop"), id] => {
             let workspace = Workspace::new(id, runtime)?;

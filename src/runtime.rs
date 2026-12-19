@@ -162,7 +162,7 @@ impl Runtime {
         Ok(())
     }
 
-    pub(super) fn volume_spec(self, w: &Workspace<'_>) -> String {
+    pub(super) fn volume_spec(self, w: &Workspace) -> String {
         match self {
             Self::Podman => format!("{}:/workspace:U", w.volume),
             Self::Docker => format!(
@@ -208,7 +208,7 @@ impl Runtime {
         }
     }
 
-    pub(super) fn prepare_volume(self, w: &Workspace<'_>, image: &str) -> Result<()> {
+    pub(super) fn prepare_volume(self, w: &Workspace, image: &str) -> Result<()> {
         if self == Self::Podman {
             return Ok(());
         }

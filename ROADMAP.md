@@ -8,7 +8,7 @@ Give an agent a computer it can return to across conversations and tasks. Its fi
 
 Build one Rust executable for the service, operator CLI, and local MCP server. Keep the install script thin: installation and setup should call the Rust executable rather than reproduce its behavior in Bash.
 
-Start with one trusted operator on a Linux host and one operator-enrolled, [rootless Podman](https://docs.podman.io/en/latest/markdown/podman.1.html) container per agent. Use a pinned Linux image and a named volume per computer. Treat containers as isolation for a single operator's trusted workloads, not a boundary for mutually untrusted tenants. Missing prerequisites produce a clear diagnostic, never a fallback to host execution.
+Start with one trusted operator on a Linux host and one operator-enrolled rootless container per agent, using [Podman](https://docs.podman.io/en/latest/markdown/podman.1.html) by default or [Docker Engine](https://docs.docker.com/engine/security/rootless/tips/) by explicit choice. Use a pinned Linux image and a named volume per computer. Treat containers as isolation for a single operator's trusted workloads, not a boundary for mutually untrusted tenants. Missing prerequisites produce a clear diagnostic, never a fallback to host execution.
 
 ## Boundaries
 
@@ -30,16 +30,17 @@ Agent Computer must work with its own CLI and a generic MCP client without any o
 
 - [ ] Add a Rust service and operator CLI: prerequisite check, provision, inspect, start, and stop. Persist enrollment and volume identity independently of the calling process. Repeated start does not create another container or volume.
 - [ ] Add bounded container jobs and explicit import/export. Enforce time, output, CPU, memory, and storage limits and run commands as an unprivileged container user. Start with networking off, no privileged mode, and no host directory mounts, runtime socket, or inherited credentials inside the container.
-- [ ] Test the actual runtime on Linux. Start two disposable computers, run an ordinary CSV-to-HTML report job on A, stop it, restart the service and container, and recover the same artifact by digest. Then recreate A from the pinned image and verify its volume is still intact. B cannot list, attach to, or read A's workspace or artifacts, even if it knows the ID. A terminated job is not silently replayed.
+- [ ] Test both actual runtimes on Linux. Start two disposable computers, run an ordinary CSV-to-HTML report job on A, stop it, restart the service and container, and recover the same artifact by digest. Then recreate A from the pinned image and verify its volume is still intact. B cannot list, attach to, or read A's workspace or artifacts, even if it knows the ID. A terminated job is not silently replayed.
 
 ## Milestone 2: An agent can actually use it
 
-- [ ] Ship the local MCP adapter, the optional skill, and one small CLI example. A fresh client can discover the tools and work with its assigned computer without depending on a model backend to operate the service.
+- [ ] Ship the local MCP adapter using the official Rust SDK, the optional skill, and one small CLI example. A fresh client can discover the tools and work with its assigned computer without depending on a model backend to operate the service.
 - [ ] Verify with a real MCP client and one ordinary agent runtime. Give the agent a sample CSV, have it generate a report using the MCP tools, disconnect the client, and retrieve the same report in a new session. Exercise the CLI path with the same fixture and grants.
 - [ ] Test cancellation, revoked grants, and a lost result after dispatch. Keep job state queryable and use a request ID to avoid duplicate effects. If the service cannot determine what happened, show that uncertainty rather than rerunning the command. Verify that a revoked or mismatched identity cannot use cached job handles.
 
 ## Milestone 3: See the computer and take over
 
+- [ ] Qualify offline Chromium probing and rendering through MCP and CLI using a real browser in a disposable container. Then add live browser sessions: list sessions and tabs, open an authorized page, inspect the current browser, and close it. Keep browser controls workspace-bound and opt-in, with no host browser profile or raw network endpoint. Do not use arbitrary internet access or disable the browser sandbox to deliver the demo.
 - [ ] Add a persistent browser profile inside the guest and a private desktop viewer. Start with read-only viewing; then add an explicit, revocable operator takeover. Only one controller can issue desktop input at a time. No exposed desktop ports, clipboard sharing, or host drives by default.
 - [ ] Run a browser acceptance test against a local fixture: open the generated report, verify the rendered result, and save a screenshot. Reconnect to the same desktop, confirm view-only cannot type, then take over and return control. Verify that a disconnected or expired control session cannot keep sending input.
 - [ ] A stopped or restarted container preserves workspace data, not live windows or process memory. Make this distinction visible instead of implying every browser tab or running job survives a restart.
@@ -62,4 +63,4 @@ Benchmark the same report workload before adding another backend: cold time to r
 
 Give two agents separate computers. Agent A turns a sample CSV into a report and verifies it in the guest browser. End its conversation, stop the container, and restart the service. A new agent session retrieves the exact report from the same computer without re-running the job. Agent B cannot see or open A's report. The operator can watch, take over, and hand control back. Publish the fixture, expected artifact, and test instructions with the demo.
 
-**First implementation PR:** a Rust prerequisite check for rootless Podman and a disposable container lifecycle test. Success means provision, start, inspect, stop, and start again without losing the workspace volume. No MCP or desktop scaffolding is needed to prove this slice.
+**First implementation PR:** a Rust prerequisite check for rootless Podman or Docker and a disposable container lifecycle test. Success means provision, start, inspect, stop, and start again without losing the workspace volume. No MCP or desktop scaffolding is needed to prove this slice.

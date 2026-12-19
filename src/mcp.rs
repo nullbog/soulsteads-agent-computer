@@ -1,20 +1,38 @@
-//! An operator-bound local stdio adapter, not a network service.
-use super::{Result, Workspace, guest_exec};
+//! The official MCP Rust SDK owns protocol negotiation and stdio framing.
+use super::{GuestResult, Result, Workspace, browser, guest_exec};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+};
+use rmcp::service::{RequestContext, RoleServer};
+use rmcp::transport::{async_rw::AsyncRwTransport, stdio};
+use rmcp::{ErrorData as McpError, ServerHandler, ServiceExt};
 use serde_json::{Value, json};
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::sync::Arc;
+use tokio::sync::Semaphore;
 
-const MAX_REQUEST: u64 = 64 * 1024;
-const PREFERRED_PROTOCOL: &str = "2025-11-25";
+const MAX_REQUEST: usize = 64 * 1024;
 
-fn failure(id: &Value, code: i32, message: &str) -> Value {
-    json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
+#[derive(Clone)]
+struct AgentComputer {
+    workspace: Workspace,
+    allow_exec: bool,
+    allow_browser: bool,
+    job_slot: Arc<Semaphore>,
 }
 
-fn success(id: &Value, result: Value) -> Value {
-    json!({"jsonrpc":"2.0","id":id,"result":result})
+impl AgentComputer {
+    fn new(workspace: Workspace, allow_exec: bool, allow_browser: bool) -> Self {
+        Self {
+            workspace,
+            allow_exec,
+            allow_browser,
+            job_slot: Arc::new(Semaphore::new(1)),
+        }
+    }
 }
 
-fn tools(allow_exec: bool) -> Value {
+fn tools(allow_exec: bool, allow_browser: bool) -> Vec<Tool> {
     let mut list = vec![json!({
         "name":"computer_status",
         "description":"Check whether the operator-assigned workspace is running.",
@@ -33,25 +51,48 @@ fn tools(allow_exec: bool) -> Value {
             "annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":false}
         }));
     }
-    json!({"tools":list})
+    if allow_browser {
+        list.push(json!({
+            "name":"browser_status",
+            "description":"Check the Chromium version inside the assigned workspace.",
+            "inputSchema":{"type":"object","properties":{},"additionalProperties":false},
+            "annotations":{"readOnlyHint":true,"openWorldHint":false}
+        }));
+        list.push(json!({
+            "name":"browser_render",
+            "description":"Render one local workspace HTML file in offline headless Chromium and return its DOM. Run exits after rendering.",
+            "inputSchema":{"type":"object","properties":{"profile":{"type":"string"},"file":{"type":"string"}},"required":["profile","file"],"additionalProperties":false},
+            "annotations":{"readOnlyHint":false,"openWorldHint":false}
+        }));
+    }
+    list.into_iter()
+        .map(|tool| serde_json::from_value(tool).expect("static tool schema"))
+        .collect()
 }
 
-fn tool_result(result: Result<Value>) -> Value {
-    match result {
+fn tool_result(result: Result<Value>) -> CallToolResponse {
+    let result = match result {
         Ok(data) => {
             let is_error = data
                 .get("exit_code")
                 .and_then(Value::as_u64)
                 .is_some_and(|x| x != 0);
-            json!({"content":[{"type":"text","text":data.to_string()}],"isError":is_error})
+            let contents = vec![ContentBlock::text(data.to_string())];
+            if is_error {
+                CallToolResult::error(contents)
+            } else {
+                CallToolResult::success(contents)
+            }
         }
-        Err(err) => json!({"content":[{"type":"text","text":err}],"isError":true}),
-    }
+        Err(err) => CallToolResult::error(vec![ContentBlock::text(err)]),
+    };
+    result.into()
 }
 
 fn dispatch(
-    workspace: &Workspace<'_>,
+    workspace: &Workspace,
     allow_exec: bool,
+    allow_browser: bool,
     name: &str,
     args: &Value,
 ) -> Result<Value> {
@@ -72,195 +113,197 @@ fn dispatch(
                 .map(Value::as_str)
                 .collect::<Option<Vec<_>>>()
                 .ok_or("guest_run arguments must be strings")?;
-            let result = guest_exec(workspace, &argv)?;
-            Ok(json!({
-                "exit_code":result.code,
-                "stdout":String::from_utf8_lossy(&result.out),
-                "stderr":String::from_utf8_lossy(&result.err),
-                "truncated":result.truncated,
-                "inspect_before_retry":matches!(result.code,124|125|137|143)
-            }))
+            Ok(guest_json(guest_exec(workspace, &argv)?))
+        }
+        "browser_status" if allow_browser && args.as_object().is_some_and(|obj| obj.is_empty()) => {
+            Ok(guest_json(browser::probe(workspace)?))
+        }
+        "browser_render" if allow_browser => {
+            let object = args
+                .as_object()
+                .filter(|object| object.len() == 2)
+                .ok_or("browser_render takes only profile and file strings")?;
+            let profile = object
+                .get("profile")
+                .and_then(Value::as_str)
+                .ok_or("a profile is required")?;
+            let file = object
+                .get("file")
+                .and_then(Value::as_str)
+                .ok_or("a filename is required")?;
+            Ok(guest_json(browser::render(workspace, profile, file)?))
         }
         _ => Err("tool is not available for this connection".into()),
     }
 }
 
-#[derive(PartialEq)]
-enum State {
-    New,
-    Negotiated,
-    Ready,
-}
-
-fn handle(
-    message: Value,
-    state: &mut State,
-    workspace: &Workspace<'_>,
-    allow_exec: bool,
-) -> Option<Value> {
-    let null = Value::Null;
-    let id = message.get("id").unwrap_or(&null);
-    if message.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
-        || !id.is_null() && !id.is_string() && !id.is_i64() && !id.is_u64()
-        || message.get("method").and_then(Value::as_str).is_none()
-    {
-        return Some(failure(&null, -32600, "invalid request"));
-    }
-    let method = message["method"].as_str().expect("validated method");
-    let params = &message["params"];
-    if message.get("id").is_none() {
-        if method == "notifications/initialized" && *state == State::Negotiated {
-            *state = State::Ready;
-        }
-        return None;
-    }
-    if id.is_null() {
-        return Some(failure(
-            id,
-            -32600,
-            "request IDs must be strings or integers",
-        ));
-    }
-    if method == "initialize" {
-        let Some(version) = params["protocolVersion"].as_str() else {
-            return Some(failure(id, -32602, "a protocolVersion is required"));
-        };
-        if *state != State::New {
-            return Some(failure(id, -32600, "connection already initialized"));
-        }
-        let supported = match version {
-            "2024-11-05" | "2025-03-26" | "2025-06-18" | PREFERRED_PROTOCOL => version,
-            _ => PREFERRED_PROTOCOL,
-        };
-        *state = State::Negotiated;
-        return Some(success(
-            id,
-            json!({
-                "protocolVersion": supported, "capabilities": {"tools":{}},
-                "serverInfo":{"name":"agent-computer","version":env!("CARGO_PKG_VERSION")}
-            }),
-        ));
-    }
-    if method == "ping" {
-        return Some(success(id, json!({})));
-    }
-    if *state != State::Ready {
-        return Some(failure(
-            id,
-            -32002,
-            "initialize the connection before using tools",
-        ));
-    }
-    Some(match method {
-        "tools/list" => success(id, tools(allow_exec)),
-        "tools/call" => {
-            let Some(name) = params["name"].as_str() else {
-                return Some(failure(id, -32602, "a tool name is required"));
-            };
-            let empty = json!({});
-            let args = params.get("arguments").unwrap_or(&empty);
-            success(id, tool_result(dispatch(workspace, allow_exec, name, args)))
-        }
-        _ => failure(id, -32601, "method not found"),
+fn guest_json(result: GuestResult) -> Value {
+    json!({
+        "exit_code":result.code,
+        "stdout":String::from_utf8_lossy(&result.out),
+        "stderr":String::from_utf8_lossy(&result.err),
+        "truncated":result.truncated,
+        "inspect_before_retry":matches!(result.code,124|125|137|143)
     })
 }
 
-pub(super) fn serve(workspace: &Workspace<'_>, allow_exec: bool) -> Result<()> {
-    workspace.both_owned()?;
-    let mut input = BufReader::new(io::stdin().lock());
-    let mut output = io::stdout().lock();
-    let mut state = State::New;
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        let n = input
-            .by_ref()
-            .take(MAX_REQUEST + 1)
-            .read_until(b'\n', &mut line)
-            .map_err(|e| e.to_string())?;
-        if n == 0 {
-            return Ok(());
-        }
-        if (n as u64) > MAX_REQUEST {
-            return Err("oversized MCP request; connection closed".into());
-        }
-        let response = match serde_json::from_slice::<Value>(&line) {
-            Ok(message) => handle(message, &mut state, workspace, allow_exec),
-            Err(_) => Some(failure(&Value::Null, -32700, "parse error")),
-        };
-        if let Some(response) = response {
-            serde_json::to_writer(&mut output, &response).map_err(|e| e.to_string())?;
-            output
-                .write_all(b"\n")
-                .and_then(|()| output.flush())
-                .map_err(|e| e.to_string())?;
-        }
+impl ServerHandler for AgentComputer {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(
+            Implementation::new("agent-computer", env!("CARGO_PKG_VERSION")),
+        )
     }
+
+    async fn list_tools(
+        &self,
+        _: Option<PaginatedRequestParams>,
+        _: RequestContext<RoleServer>,
+    ) -> std::result::Result<ListToolsResult, McpError> {
+        Ok(ListToolsResult::with_all_items(tools(
+            self.allow_exec,
+            self.allow_browser,
+        )))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> std::result::Result<CallToolResponse, McpError> {
+        if request.request_state.is_some() || request.input_responses.is_some() {
+            return Ok(tool_result(Err(
+                "this tool does not accept continuation input".into(),
+            )));
+        }
+        if context.ct.is_cancelled() {
+            return Ok(tool_result(Err("request cancelled before dispatch".into())));
+        }
+        let permit = if (request.name == "guest_run" && self.allow_exec)
+            || (matches!(request.name.as_ref(), "browser_render" | "browser_status")
+                && self.allow_browser)
+        {
+            match self.job_slot.clone().try_acquire_owned() {
+                Ok(permit) => Some(permit),
+                Err(_) => {
+                    return Ok(tool_result(Err(
+                        "a workspace command is already running on this connection".into(),
+                    )));
+                }
+            }
+        } else {
+            None
+        };
+        let workspace = self.workspace.clone();
+        let allow_exec = self.allow_exec;
+        let allow_browser = self.allow_browser;
+        let name = request.name;
+        let args = Value::Object(request.arguments.unwrap_or_default());
+        let cancellation = context.ct.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            // Keep admission closed until the worker exits, even if its response is cancelled.
+            let _permit = permit;
+            if cancellation.is_cancelled() {
+                return Err("request cancelled before dispatch".into());
+            }
+            dispatch(&workspace, allow_exec, allow_browser, &name, &args)
+        })
+        .await
+        .map_err(|_| McpError::internal_error("workspace tool worker failed", None))?;
+        Ok(tool_result(result))
+    }
+}
+
+pub(super) fn serve(workspace: &Workspace, allow_exec: bool, allow_browser: bool) -> Result<()> {
+    workspace.both_owned()?;
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let server = AgentComputer::new(workspace.clone(), allow_exec, allow_browser);
+    rt.block_on(async move {
+        let (input, output) = stdio();
+        let transport = AsyncRwTransport::<RoleServer, _, _>::new(input, output)
+            .with_max_line_length(MAX_REQUEST);
+        let service = server.serve(transport).await.map_err(|e| e.to_string())?;
+        service.waiting().await.map_err(|e| e.to_string())?;
+        Ok(())
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rmcp::{ClientLifecycleMode, ClientServiceExt, model::ProtocolVersion};
+    use serde_json::Map;
 
     #[test]
     fn only_operator_opt_in_exposes_execution() {
-        assert_eq!(tools(false)["tools"].as_array().unwrap().len(), 1);
-        assert_eq!(tools(true)["tools"][1]["name"], "guest_run");
+        assert_eq!(tools(false, false).len(), 1);
+        assert_eq!(tools(true, false)[1].name, "guest_run");
+        assert_eq!(tools(false, true)[1].name, "browser_status");
+        assert_eq!(tools(false, true)[2].name, "browser_render");
         let ws = Workspace::new("alpha", super::super::Runtime::Podman).unwrap();
-        assert!(dispatch(&ws, false, "guest_run", &json!({"argv":["ls"]})).is_err());
+        assert!(dispatch(&ws, false, false, "guest_run", &json!({"argv":["ls"]})).is_err());
         assert!(
             dispatch(
                 &ws,
                 true,
+                false,
                 "guest_run",
                 &json!({"argv":["ls"],"workspace":"beta"})
             )
             .is_err()
         );
-        assert!(dispatch(&ws, false, "computer_status", &json!({"workspace":"beta"})).is_err());
+        assert!(
+            dispatch(
+                &ws,
+                false,
+                false,
+                "computer_status",
+                &json!({"workspace":"beta"})
+            )
+            .is_err()
+        );
     }
 
-    #[test]
-    fn notifications_never_run_tools_and_initialization_is_required() {
+    #[tokio::test]
+    async fn official_rust_client_discovers_current_protocol_and_cannot_select_another_workspace() {
+        let (server_pipe, client_pipe) = tokio::io::duplex(32768);
         let ws = Workspace::new("alpha", super::super::Runtime::Podman).unwrap();
-        let mut state = State::New;
-        assert!(
-            handle(
-                json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
-                &mut state,
-                &ws,
-                false
+        let server = tokio::spawn(async move {
+            AgentComputer::new(ws, true, false)
+                .serve(server_pipe)
+                .await
+                .unwrap()
+                .waiting()
+                .await
+                .unwrap();
+        });
+        let client = ()
+            .serve_with_lifecycle(
+                client_pipe,
+                ClientLifecycleMode::Discover {
+                    preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+                },
             )
-            .unwrap()["error"]
-                .is_object()
+            .await
+            .unwrap();
+        let tool_list = client.list_all_tools().await.unwrap();
+        assert_eq!(
+            tool_list
+                .iter()
+                .map(|t| t.name.as_ref())
+                .collect::<Vec<_>>(),
+            ["computer_status", "guest_run"]
         );
-        let initialized = handle(json!({"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}), &mut state, &ws,false).unwrap();
-        assert_eq!(initialized["result"]["protocolVersion"], "2025-11-25");
-        assert!(
-            handle(
-                json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
-                &mut state,
-                &ws,
-                false
-            )
-            .is_none()
-        );
-        assert!(
-            handle(
-                json!({"jsonrpc":"2.0","method":"tools/call","params":{"name":"computer_status"}}),
-                &mut state,
-                &ws,
-                false
-            )
-            .is_none()
-        );
-        let list = handle(
-            json!({"jsonrpc":"2.0","id":"list","method":"tools/list"}),
-            &mut state,
-            &ws,
-            false,
-        )
-        .unwrap();
-        assert_eq!(list["result"]["tools"][0]["name"], "computer_status");
+        let mut args = Map::new();
+        args.insert("workspace".to_owned(), json!("beta"));
+        let rejected = client
+            .call_tool(CallToolRequestParams::new("computer_status").with_arguments(args))
+            .await
+            .unwrap();
+        assert_eq!(rejected.is_error, Some(true));
+        client.cancel().await.unwrap();
+        server.await.unwrap();
     }
 }

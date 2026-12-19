@@ -8,8 +8,8 @@ import sys
 import tempfile
 
 
-def session(binary, workspace, env, *, allow_exec=False, verify=None):
-    args = [binary, "--runtime", runtime, "mcp", workspace] + (["--allow-exec"] if allow_exec else [])
+def session(binary, workspace, env, *, allow_exec=False, allow_browser=False, verify=None):
+    args = [binary, "--runtime", runtime, "mcp", workspace] + (["--allow-exec"] if allow_exec else []) + (["--allow-browser"] if allow_browser else [])
     with subprocess.Popen(
         args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, text=True,
@@ -40,7 +40,8 @@ def session(binary, workspace, env, *, allow_exec=False, verify=None):
         })["protocolVersion"] == "2025-11-25"
         request("notifications/initialized", notify=True)
         assert [t["name"] for t in request("tools/list")["tools"]] == (
-            ["computer_status", "guest_run"] if allow_exec else ["computer_status"]
+            (["computer_status", "guest_run"] if allow_exec else ["computer_status"])
+            + (["browser_status", "browser_render"] if allow_browser else [])
         )
         assert not request("tools/call", {"name": "computer_status"})["isError"]
         assert request("tools/call", {
@@ -54,6 +55,19 @@ def session(binary, workspace, env, *, allow_exec=False, verify=None):
             assert json.loads(result["content"][0]["text"])["stdout"] == "mcp-ok\n"
         else:
             assert result["isError"]
+        if allow_browser:
+            probe = request("tools/call", {"name": "browser_status"})
+            assert not probe["isError"], probe
+            assert "Chromium" in json.loads(probe["content"][0]["text"])["stdout"]
+            result = request("tools/call", {"name": "browser_render", "arguments": {
+                "profile": "test", "file": "report.html"
+            }})
+            assert not result["isError"], result
+            assert "<p>report</p>" in json.loads(result["content"][0]["text"])["stdout"]
+            denied = request("tools/call", {"name": "browser_render", "arguments": {
+                "profile": "test", "file": "https://example.invalid"
+            }})
+            assert denied["isError"]
         if verify:
             verify(request)
         child.stdin.close()
@@ -80,10 +94,13 @@ else:
             '  *"index .Labels "*"soulsteads-ac-example-data ") echo example;;\n'
             '  "container inspect --format {{.State.Running}} soulsteads-ac-example ") echo true;;\n'
             '  "exec --user=1000:1000 --workdir=/workspace soulsteads-ac-example /bin/timeout -k 2 30 /bin/echo mcp-ok ") echo mcp-ok;;\n'
+            '  "exec --user=1000:1000 --workdir=/workspace soulsteads-ac-example /bin/timeout -k 2 30 /usr/bin/chromium --version ") echo "Chromium fixture";;\n'
+            '  "exec --user=1000:1000 --workdir=/workspace soulsteads-ac-example /bin/timeout -k 2 30 /usr/bin/chromium --headless --no-first-run --dump-dom --user-data-dir=/workspace/.agent-computer-browser/test file:///workspace/report.html ") echo "<p>report</p>";;\n'
             '  *) printf "%s" "$*" >&2; exit 42;;\nesac\n'
         )
         p.chmod(0o700)
         env = os.environ | {"PATH": root + os.pathsep + os.environ["PATH"]}
         session(binary, "example", env)
         session(binary, "example", env, allow_exec=True)
+        session(binary, "example", env, allow_browser=True)
         print("Verified MCP stdio routing and opt-in with a Podman test double, not a real container.")

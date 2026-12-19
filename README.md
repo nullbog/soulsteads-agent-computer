@@ -8,7 +8,7 @@ Agent Computer is planned as a standalone, self-hosted workspace built in Rust. 
 
 ## Try the lifecycle from source
 
-On Linux with Rust 1.85 or later and working **rootless Podman** (the default):
+On Linux with Rust 1.88 or later and working **rootless Podman** (the default):
 
 ```bash
 cargo build --locked
@@ -38,4 +38,12 @@ Use [rootless Docker Engine](https://docs.docker.com/engine/security/rootless/ti
 
 Configure a local stdio server by setting its command to the path to `agent-computer` and its arguments to `["mcp", "example"]`. This exposes only workspace status. When you want the agent to run commands, opt in with `["mcp", "example", "--allow-exec"]`. It cannot choose another workspace or provision one through MCP. Start the workspace with the operator CLI before assigning work.
 
+The adapter uses the [official Rust MCP SDK](https://github.com/modelcontextprotocol/rust-sdk) (`rmcp` 3.16.0). It supports current date-versioned [MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28) discovery and the older initialize-based protocol used by existing clients.
+
 The adapter has no network listener. It is intended for a trusted local operator, not remote or mutually untrusted tenants. A timeout or disconnect can leave partial guest effects; inspect the workspace before retrying.
+
+## Work with a browser inside the computer
+
+Use a trusted workspace image containing `/usr/bin/chromium`. Check it with `agent-computer browser status example`. For a local `report.html`, use `agent-computer browser render example reports report.html`. Chromium launches with its own named profile under the workspace, renders the local file, and exits. It returns bounded DOM output and uses no remote debugging listener. The browser's sandbox remains enabled; if an image cannot launch with the sandbox, this command reports the failure.
+
+To expose these two operations over MCP, explicitly pass `--allow-browser` after the workspace name in the MCP arguments. This does not enable the general guest command tool. The browser preview is offline and cannot manage live tabs or take over the desktop yet.
