@@ -8,7 +8,7 @@ Agent Computer is planned as a standalone, self-hosted workspace built in Rust. 
 
 ## Try the lifecycle from source
 
-On Linux with Rust 1.85 or later and working **rootless Podman**:
+On Linux with Rust 1.85 or later and working **rootless Podman** (the default):
 
 ```bash
 cargo build --locked
@@ -29,6 +29,10 @@ For trusted shell-enabled agents, see the [Agent Computer skill](skills/agent-co
 The planned install paths are Homebrew and one root-level `install.sh`. Neither is available yet.
 
 See the [roadmap](ROADMAP.md) for what to build first and how to tell when it works.
+
+## Use Docker instead
+
+Use [rootless Docker Engine](https://docs.docker.com/engine/security/rootless/tips/) on Linux with systemd and cgroup v2. Agent Computer uses the current user's local Docker socket at `/run/user/<uid>/docker.sock`, never a rootful or remote context. Preload the same digest-pinned image with your rootless Docker client. Use `agent-computer --runtime docker doctor`, then put `--runtime docker` before every subcommand, including `mcp`. Docker and Podman have separate workspace storage. Docker also requires `/bin/chown` in the guest image to initialize writable volume ownership. Neither daemon is installed by the CLI.
 
 ## Use it from an MCP client
 

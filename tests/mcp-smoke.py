@@ -9,7 +9,7 @@ import tempfile
 
 
 def session(binary, workspace, env, *, allow_exec=False, verify=None):
-    args = [binary, "mcp", workspace] + (["--allow-exec"] if allow_exec else [])
+    args = [binary, "--runtime", runtime, "mcp", workspace] + (["--allow-exec"] if allow_exec else [])
     with subprocess.Popen(
         args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, text=True,
@@ -61,11 +61,12 @@ def session(binary, workspace, env, *, allow_exec=False, verify=None):
 
 
 binary = str(Path(sys.argv[1]).resolve())
-if len(sys.argv) == 3:
+runtime = sys.argv[3] if len(sys.argv) > 3 else "podman"
+if len(sys.argv) >= 3:
     workspace = sys.argv[2]
     session(binary, workspace, os.environ.copy())
     session(binary, workspace, os.environ.copy(), allow_exec=True)
-    print("Verified MCP stdio against local rootless Podman.")
+    print("Verified MCP stdio against a local rootless container runtime.")
 else:
     with tempfile.TemporaryDirectory() as root:
         p = Path(root) / "podman"

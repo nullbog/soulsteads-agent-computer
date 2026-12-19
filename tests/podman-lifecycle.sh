@@ -3,57 +3,64 @@ set -euo pipefail
 
 bin=${1:?path to agent-computer binary}
 image=${2:?fully-qualified locally available image digest}
+runtime=${3:-podman}
+case "$runtime" in
+    podman) engine=(podman --remote=false) ;;
+    docker) engine=(env -u DOCKER_CONTEXT -u DOCKER_HOST -u DOCKER_TLS -u DOCKER_TLS_VERIFY -u DOCKER_CERT_PATH docker "--host=unix:///run/user/$(id -u)/docker.sock") ;;
+    *) printf 'Expected podman or docker\n' >&2; exit 2 ;;
+esac
+agent=("$bin" --runtime "$runtime")
 a="ci-a-$$"
 b="ci-b-$$"
 foreign="ci-foreign-$$"
 function cleanup {
     for w in "$a" "$b" "$foreign"; do
-        podman rm -f "soulsteads-ac-$w" >/dev/null 2>&1 || true
-        podman volume rm "soulsteads-ac-$w-data" >/dev/null 2>&1 || true
+        "${engine[@]}" rm -f "soulsteads-ac-$w" >/dev/null 2>&1 || true
+        "${engine[@]}" volume rm "soulsteads-ac-$w-data" >/dev/null 2>&1 || true
     done
 }
 trap cleanup EXIT
 
-"$bin" doctor
-"$bin" init "$a" "$image"
-"$bin" init "$a" "$image"
-"$bin" init "$b" "$image"
-"$bin" start "$a"
-"$bin" start "$a"
-"$bin" start "$b"
-"$bin" status "$a" | grep -Fx "$a: running"
-"$bin" exec "$a" -- /bin/sh -c 'test "$(id -u)" = 1000 && printf "report:v1\n" > /workspace/report.txt'
-"$bin" exec "$b" -- /bin/sh -c 'test ! -e /workspace/report.txt'
-"$bin" stop "$a"
-"$bin" stop "$a"
-"$bin" status "$a" | grep -Fx "$a: stopped"
-if "$bin" exec "$a" -- /bin/echo stopped; then
+"${agent[@]}" doctor
+"${agent[@]}" init "$a" "$image"
+"${agent[@]}" init "$a" "$image"
+"${agent[@]}" init "$b" "$image"
+"${agent[@]}" start "$a"
+"${agent[@]}" start "$a"
+"${agent[@]}" start "$b"
+"${agent[@]}" status "$a" | grep -Fx "$a: running"
+"${agent[@]}" exec "$a" -- /bin/sh -c 'test "$(id -u)" = 1000 && printf "report:v1\n" > /workspace/report.txt'
+"${agent[@]}" exec "$b" -- /bin/sh -c 'test ! -e /workspace/report.txt'
+"${agent[@]}" stop "$a"
+"${agent[@]}" stop "$a"
+"${agent[@]}" status "$a" | grep -Fx "$a: stopped"
+if "${agent[@]}" exec "$a" -- /bin/echo stopped; then
     echo "unexpectedly ran a command on a stopped workspace" >&2
     exit 1
 fi
-"$bin" start "$a"
-test "$("$bin" exec "$a" -- /bin/cat /workspace/report.txt)" = 'report:v1'
+"${agent[@]}" start "$a"
+test "$("${agent[@]}" exec "$a" -- /bin/cat /workspace/report.txt)" = 'report:v1'
 
 # The owner can explicitly replace the container while reusing its volume.
-"$bin" stop "$a"
-podman rm "soulsteads-ac-$a"
-"$bin" init "$a" "$image"
-"$bin" start "$a"
-test "$("$bin" exec "$a" -- /bin/cat /workspace/report.txt)" = 'report:v1'
-test "$(podman container inspect -f '{{.HostConfig.NetworkMode}}' "soulsteads-ac-$a")" = none
-timeout 60s python3 tests/mcp-smoke.py "$bin" "$a"
+"${agent[@]}" stop "$a"
+"${engine[@]}" rm "soulsteads-ac-$a"
+"${agent[@]}" init "$a" "$image"
+"${agent[@]}" start "$a"
+test "$("${agent[@]}" exec "$a" -- /bin/cat /workspace/report.txt)" = 'report:v1'
+test "$("${engine[@]}" container inspect -f '{{.HostConfig.NetworkMode}}' "soulsteads-ac-$a")" = none
+timeout 60s python3 tests/mcp-smoke.py "$bin" "$a" "$runtime"
 
 # A preexisting name must not be adopted.
-podman volume create "soulsteads-ac-$foreign-data"
-if "$bin" init "$foreign" "$image"; then
+"${engine[@]}" volume create "soulsteads-ac-$foreign-data"
+if "${agent[@]}" init "$foreign" "$image"; then
     echo "unexpectedly adopted a foreign volume" >&2
     exit 1
 fi
-if podman container exists "soulsteads-ac-$foreign"; then
+if "${engine[@]}" container inspect "soulsteads-ac-$foreign" >/dev/null 2>&1; then
     echo "unexpectedly created a workspace on a foreign volume" >&2
     exit 1
 fi
 code=0
-"$bin" exec "$a" -- /bin/sh -c 'printf "fixture error" >&2; exit 7' || code=$?
+"${agent[@]}" exec "$a" -- /bin/sh -c 'printf "fixture error" >&2; exit 7' || code=$?
 test "$code" = 7
 echo 'Persistent workspace and separate volume checks passed.'

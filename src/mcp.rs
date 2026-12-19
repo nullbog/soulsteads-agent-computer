@@ -206,7 +206,7 @@ mod tests {
     fn only_operator_opt_in_exposes_execution() {
         assert_eq!(tools(false)["tools"].as_array().unwrap().len(), 1);
         assert_eq!(tools(true)["tools"][1]["name"], "guest_run");
-        let ws = Workspace::new("alpha").unwrap();
+        let ws = Workspace::new("alpha", super::super::Runtime::Podman).unwrap();
         assert!(dispatch(&ws, false, "guest_run", &json!({"argv":["ls"]})).is_err());
         assert!(
             dispatch(
@@ -222,7 +222,7 @@ mod tests {
 
     #[test]
     fn notifications_never_run_tools_and_initialization_is_required() {
-        let ws = Workspace::new("alpha").unwrap();
+        let ws = Workspace::new("alpha", super::super::Runtime::Podman).unwrap();
         let mut state = State::New;
         assert!(
             handle(

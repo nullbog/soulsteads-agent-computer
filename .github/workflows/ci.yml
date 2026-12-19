@@ -20,6 +20,7 @@ jobs:
       - run: bash tests/install-offline.sh
       - run: cargo +1.85.1 build --locked
       - run: timeout 45s python3 tests/mcp-smoke.py target/debug/agent-computer
+      - run: timeout 30s python3 tests/docker-test-double.py target/debug/agent-computer
 
   rootless-lifecycle:
     runs-on: ubuntu-24.04
