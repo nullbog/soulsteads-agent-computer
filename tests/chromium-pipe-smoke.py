@@ -18,9 +18,7 @@ binary = str(Path(sys.argv[1]).resolve())
 with tempfile.TemporaryDirectory() as folder:
     folder = Path(folder)
     html = folder / "fixture.html"
-    html.write_text('<title>Agent Computer fixture</title><label for="q">Report filter</label>'
-                    '<input id="q" style="position:absolute;left:20px;top:48px;width:200px">'
-                    '<button id="check" onclick="this.textContent=\'Activated\'">Check</button>')
+    html.write_bytes((Path(__file__).with_name("fixtures") / "browser-report.html").read_bytes())
     with subprocess.Popen(
         ["/bin/sh", "-c", 'exec "$@" 3<&0 4>&1 1>&2', "browser-smoke", binary,
          "--headless", "--no-first-run", "--remote-debugging-pipe",
@@ -64,11 +62,11 @@ with tempfile.TemporaryDirectory() as folder:
             time.sleep(0.1)
         else:
             raise AssertionError("fixture did not load")
-        assert status["title"] == "Agent Computer fixture"
+        assert status["title"] == "Fixture"
         nodes = call("Accessibility.getFullAXTree", {"depth": 4})["nodes"]
-        assert any(n.get("name", {}).get("value") == "Report filter" for n in nodes)
+        assert any(n.get("name", {}).get("value") == "Report form" for n in nodes)
         for action in ("mousePressed", "mouseReleased"):
-            call("Input.dispatchMouseEvent", {"type": action, "x": 42, "y": 56,
+            call("Input.dispatchMouseEvent", {"type": action, "x": 42, "y": 70,
                                              "button": "left", "clickCount": 1})
         call("Input.insertText", {"text": "report-verified"})
         value = call("Runtime.evaluate", {

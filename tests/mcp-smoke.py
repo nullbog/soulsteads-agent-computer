@@ -286,6 +286,7 @@ else:
             sdk_check = [sdk, str(Path(__file__).with_name("mcp-sdk-smoke.py").resolve()),
                          binary, "example"]
             subprocess.run(sdk_check, env=env, check=True, timeout=60)
+            subprocess.run(sdk_check + ["--browser"], env=env, check=True, timeout=60)
             for _ in range(2):
                 subprocess.run(sdk_check + ["--expect-report", str(guest / "report.txt")],
                                env=env, check=True, timeout=60)

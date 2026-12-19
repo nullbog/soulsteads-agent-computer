@@ -22,8 +22,8 @@ def png_chunk(tag, data):
 
 PNG = (
     b"\x89PNG\r\n\x1a\n"
-    + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
-    + png_chunk(b"IDAT", zlib.compress(b"\0\0\0\0"))
+    + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1024, 768, 8, 2, 0, 0, 0))
+    + png_chunk(b"IDAT", zlib.compress(bytes((1 + 3 * 1024) * 768)))
     + png_chunk(b"IEND", b"")
 )
 tabs = {}
