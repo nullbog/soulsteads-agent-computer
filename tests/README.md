@@ -13,7 +13,7 @@ bash tests/podman-lifecycle.sh "$PWD/target/debug/agent-computer" "$IMAGE_DIGEST
 bash tests/podman-lifecycle.sh "$PWD/target/debug/agent-computer" "$IMAGE_DIGEST" docker
 ```
 
-The script builds a report once, tests workspace separation, and compares exact artifact bytes after restarting and replacing the container. It also reconnects through MCP. To repeat the readback with the official Python SDK, install `mcp==1.26.0` in a disposable Python 3.11+ virtual environment and set `AC_MCP_SDK_PYTHON` to that environment's Python executable. This runs separate read-only MCP sessions before and after replacement, verifies the other workspace cannot read the report, and checks that a session cannot replace its approved filename or workspace.
+The script builds a report through an operator job, then checks the exit receipt and exact report bytes after restarting and replacing the container. The same job ID must be refused after replacement, and a separate file inside the workspace must still show exactly one dispatch. It tests workspace separation and reconnects through MCP. To repeat the readback with the official Python SDK, install `mcp==1.26.0` in a disposable Python 3.11+ virtual environment and set `AC_MCP_SDK_PYTHON` to that environment's Python executable. This runs separate read-only MCP sessions before and after replacement, verifies the other workspace cannot read the report, and checks that a session cannot replace its approved filename or workspace. This is a controlled container restart, not a host reboot or an interrupted-job recovery test.
 
 ## Fixtures and browser
 

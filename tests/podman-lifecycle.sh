@@ -38,7 +38,17 @@ if "${agent[@]}" artifact import "$a" input.csv < /dev/null; then
     exit 1
 fi
 "${agent[@]}" artifact read "$a" input.csv | cmp - "$scratch/input.csv"
-"${agent[@]}" exec "$a" -- /bin/sh -c 'test "$(id -u)" = 1000 && { IFS= read -r header && IFS=, read -r item total && printf "%s:v%s\n" "$item" "$total"; } < input.csv > report.txt'
+receipts="$scratch/receipts"
+mkdir -m 0700 "$receipts"
+report_job=(/bin/sh -c 'test "$(id -u)" = 1000 && printf "dispatch\n" >> dispatches.txt && { IFS= read -r header && IFS=, read -r item total && printf "%s:v%s\n" "$item" "$total"; } < input.csv > report.txt')
+"${agent[@]}" job run "$receipts" "$a" build-report -- "${report_job[@]}"
+check_report_receipt() {
+    "${agent[@]}" job status "$receipts" "$a" build-report |
+        python3 -c 'import json, sys; assert json.load(sys.stdin) == {"state": "runtime_exited", "exit_code": 0}'
+}
+check_report_receipt
+"${agent[@]}" job status "$receipts" "$b" build-report |
+    python3 -c 'import json, sys; assert json.load(sys.stdin) == {"state": "not_reserved"}'
 "${agent[@]}" exec "$b" -- /bin/sh -c 'test ! -e /workspace/report.txt'
 "${agent[@]}" artifact read "$a" report.txt > "$scratch/before"
 printf 'report:v1\n' | cmp - "$scratch/before"
@@ -67,6 +77,7 @@ if "${agent[@]}" exec "$a" -- /bin/echo stopped; then
     exit 1
 fi
 "${agent[@]}" start "$a"
+check_report_receipt
 "${agent[@]}" artifact read "$a" report.txt | cmp - "$scratch/before"
 
 # The owner can explicitly replace the container while reusing its volume.
@@ -74,6 +85,14 @@ fi
 "${engine[@]}" rm "soulsteads-ac-$a"
 "${agent[@]}" init "$a" "$image"
 "${agent[@]}" start "$a"
+check_report_receipt
+if "${agent[@]}" job run "$receipts" "$a" build-report -- "${report_job[@]}" 2> "$scratch/replay-error"; then
+    echo "unexpectedly dispatched the same job ID after replacement" >&2
+    exit 1
+fi
+grep -Fq 'not rerunning' "$scratch/replay-error"
+printf 'dispatch\n' > "$scratch/expected-dispatches"
+"${agent[@]}" artifact read "$a" dispatches.txt | cmp - "$scratch/expected-dispatches"
 "${agent[@]}" artifact read "$a" report.txt | cmp - "$scratch/before"
 "${agent[@]}" artifact read "$a" input.csv | cmp - "$scratch/input.csv"
 "${agent[@]}" artifact export "$a" binary.dat | cmp - "$scratch/binary-expected"
