@@ -22,21 +22,24 @@ trap cleanup EXIT
 "$bin" start "$a"
 "$bin" start "$b"
 "$bin" status "$a" | grep -Fx "$a: running"
-# Direct Podman access is only a test observer here; the preview CLI has no run command.
-podman exec "soulsteads-ac-$a" /bin/sh -c 'test "$(id -u)" = 1000 && printf "report:v1\n" > /workspace/report.txt'
-podman exec "soulsteads-ac-$b" /bin/sh -c 'test ! -e /workspace/report.txt'
+"$bin" exec "$a" -- /bin/sh -c 'test "$(id -u)" = 1000 && printf "report:v1\n" > /workspace/report.txt'
+"$bin" exec "$b" -- /bin/sh -c 'test ! -e /workspace/report.txt'
 "$bin" stop "$a"
 "$bin" stop "$a"
 "$bin" status "$a" | grep -Fx "$a: stopped"
+if "$bin" exec "$a" -- /bin/echo stopped; then
+    echo "unexpectedly ran a command on a stopped workspace" >&2
+    exit 1
+fi
 "$bin" start "$a"
-test "$(podman exec "soulsteads-ac-$a" /bin/cat /workspace/report.txt)" = 'report:v1'
+test "$("$bin" exec "$a" -- /bin/cat /workspace/report.txt)" = 'report:v1'
 
 # The owner can explicitly replace the container while reusing its volume.
 "$bin" stop "$a"
 podman rm "soulsteads-ac-$a"
 "$bin" init "$a" "$image"
 "$bin" start "$a"
-test "$(podman exec "soulsteads-ac-$a" /bin/cat /workspace/report.txt)" = 'report:v1'
+test "$("$bin" exec "$a" -- /bin/cat /workspace/report.txt)" = 'report:v1'
 test "$(podman container inspect -f '{{.HostConfig.NetworkMode}}' "soulsteads-ac-$a")" = none
 
 # A preexisting name must not be adopted.
@@ -49,4 +52,7 @@ if podman container exists "soulsteads-ac-$foreign"; then
     echo "unexpectedly created a workspace on a foreign volume" >&2
     exit 1
 fi
+code=0
+"$bin" exec "$a" -- /bin/sh -c 'printf "fixture error" >&2; exit 7' || code=$?
+test "$code" = 7
 echo 'Persistent workspace and separate volume checks passed.'

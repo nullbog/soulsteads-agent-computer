@@ -3,6 +3,7 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,6 +17,7 @@ jobs:
       - run: cargo +1.85.1 fmt --check
       - run: cargo +1.85.1 clippy --locked --all-targets -- -D warnings
       - run: cargo +1.85.1 test --locked
+      - run: bash tests/install-offline.sh
 
   rootless-lifecycle:
     runs-on: ubuntu-24.04

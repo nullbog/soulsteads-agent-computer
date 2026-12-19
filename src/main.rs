@@ -1,5 +1,9 @@
 use std::env;
-use std::process::{Command, ExitCode, Output};
+use std::io::{self, Read, Write};
+use std::process::{Command, ExitCode, Output, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 const OWNER: &str = "io.soulsteads.agent-computer.workspace";
 const IMAGE: &str = "io.soulsteads.agent-computer.image";
@@ -10,8 +14,9 @@ Usage:
   agent-computer start <workspace>
   agent-computer status <workspace>
   agent-computer stop <workspace>
+  agent-computer exec <workspace> -- <command> [args...]
 
-Preload a trusted image with /bin/sleep before init. Nothing is pulled implicitly.
+Preload a trusted image with /bin/sleep and /bin/timeout before init. Nothing is pulled implicitly.
 Workspace names use up to 32 lowercase ASCII letters, digits, or hyphens.";
 
 type Result<T> = std::result::Result<T, String>;
@@ -95,6 +100,7 @@ impl<'a> Workspace<'a> {
             &image_label,
             "--pull=never",
             "--network=none",
+            "--http-proxy=false",
             "--read-only",
             "--cap-drop=ALL",
             "--security-opt=no-new-privileges",
@@ -121,6 +127,112 @@ impl<'a> Workspace<'a> {
             _ => Err("Podman returned an unknown container state".into()),
         }
     }
+}
+
+const MAX_OUTPUT: usize = 32 * 1024;
+
+struct GuestResult {
+    code: u8,
+    out: Vec<u8>,
+    err: Vec<u8>,
+    truncated: bool,
+}
+
+fn drain(mut input: impl Read, limit: usize) -> io::Result<(Vec<u8>, bool)> {
+    let mut kept = Vec::new();
+    let mut truncated = false;
+    let mut chunk = [0; 4096];
+    loop {
+        let n = input.read(&mut chunk)?;
+        if n == 0 {
+            return Ok((kept, truncated));
+        }
+        let take = n.min(limit - kept.len());
+        kept.extend_from_slice(&chunk[..take]);
+        truncated |= take < n;
+    }
+}
+
+fn args_within_limits(argv: &[&str]) -> bool {
+    !argv.is_empty()
+        && argv.len() <= 64
+        && !argv[0].is_empty()
+        && !argv[0].starts_with('-')
+        && argv.iter().all(|s| !s.contains('\0') && s.len() <= 4096)
+        && argv.iter().map(|s| s.len()).sum::<usize>() <= 16384
+}
+
+fn guest_exec(workspace: &Workspace<'_>, argv: &[&str]) -> Result<GuestResult> {
+    if !args_within_limits(argv) {
+        return Err("invalid or oversized guest command arguments".into());
+    }
+    if !workspace.running()? {
+        return Err("workspace is stopped; ask the operator to start it".into());
+    }
+    let mut child = Command::new("podman")
+        .args([
+            "--remote=false",
+            "exec",
+            "--user=1000:1000",
+            "--workdir=/workspace",
+            &workspace.container,
+            "/bin/timeout",
+            "-k",
+            "2",
+            "30",
+        ])
+        .args(argv)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("could not launch Podman exec: {e}"))?;
+    let out = child.stdout.take().expect("piped stdout");
+    let err = child.stderr.take().expect("piped stderr");
+    let (out_tx, out_rx) = mpsc::sync_channel(1);
+    let (err_tx, err_rx) = mpsc::sync_channel(1);
+    thread::spawn(move || {
+        let _ = out_tx.send(drain(out, MAX_OUTPUT));
+    });
+    thread::spawn(move || {
+        let _ = err_tx.send(drain(err, MAX_OUTPUT));
+    });
+    let deadline = Instant::now() + Duration::from_secs(36);
+    let unknown = "guest command outcome unknown; inspect its output files before retrying";
+    let status = loop {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(unknown.into());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => thread::sleep(Duration::from_millis(20)),
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(unknown.into());
+            }
+        }
+    };
+    let (out, out_truncated) = out_rx
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .map_err(|_| unknown)?
+        .map_err(|_| unknown)?;
+    let (err, err_truncated) = err_rx
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .map_err(|_| unknown)?
+        .map_err(|_| unknown)?;
+    let code = status
+        .code()
+        .and_then(|c| u8::try_from(c).ok())
+        .ok_or(unknown)?;
+    Ok(GuestResult {
+        code,
+        out,
+        err,
+        truncated: out_truncated || err_truncated,
+    })
 }
 
 fn validate_image(image: &str) -> Result<()> {
@@ -194,7 +306,7 @@ fn doctor() -> Result<()> {
     Ok(())
 }
 
-fn run(args: &[String]) -> Result<()> {
+fn run(args: &[String]) -> Result<u8> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
         [] | ["--help" | "-h" | "help"] => println!("{HELP}"),
@@ -209,6 +321,26 @@ fn run(args: &[String]) -> Result<()> {
             doctor()?;
             workspace.init(image)?;
             println!("enrolled: {id}");
+        }
+        ["exec", id, "--", argv @ ..] => {
+            let workspace = Workspace::new(id)?;
+            doctor()?;
+            let result = guest_exec(&workspace, argv)?;
+            io::stdout()
+                .write_all(&result.out)
+                .map_err(|e| e.to_string())?;
+            io::stderr()
+                .write_all(&result.err)
+                .map_err(|e| e.to_string())?;
+            if result.truncated {
+                eprintln!("agent-computer: guest output truncated (32 KiB per stream)");
+            }
+            if matches!(result.code, 124 | 125 | 137 | 143) {
+                eprintln!(
+                    "agent-computer: inspect workspace state before retrying a timed-out or interrupted command"
+                );
+            }
+            return Ok(result.code);
         }
         [operation @ ("start" | "status" | "stop"), id] => {
             let workspace = Workspace::new(id)?;
@@ -238,12 +370,12 @@ fn run(args: &[String]) -> Result<()> {
         }
         _ => return Err("invalid command or arguments; see --help".into()),
     }
-    Ok(())
+    Ok(0)
 }
 
 fn main() -> ExitCode {
     match run(&env::args().skip(1).collect::<Vec<_>>()) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => ExitCode::from(code),
         Err(error) => {
             eprintln!("agent-computer: {error}");
             ExitCode::FAILURE
@@ -265,6 +397,21 @@ mod tests {
         }
         let a = Workspace::new("alpha").unwrap();
         assert_ne!(a.container, a.volume);
+    }
+
+    #[test]
+    fn capture_drains_beyond_its_return_limit() {
+        assert_eq!(drain(&b"abcdef"[..], 3).unwrap(), (b"abc".to_vec(), true));
+        assert_eq!(drain(&b"abc"[..], 3).unwrap(), (b"abc".to_vec(), false));
+    }
+
+    #[test]
+    fn executable_and_argument_limit() {
+        assert!(args_within_limits(&["/bin/echo", "-n", "ok"]));
+        assert!(!args_within_limits(&["-f"]));
+        assert!(!args_within_limits(&[""]));
+        assert!(!args_within_limits(&["echo", &"a".repeat(4097)]));
+        assert!(!args_within_limits(&vec!["x"; 65]));
     }
 
     #[test]
