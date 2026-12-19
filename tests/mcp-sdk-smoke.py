@@ -20,6 +20,9 @@ async def check(args, *, allow_exec=False, artifact=False):
     if artifact:
         server += ["--read-artifact", "report.txt"]
         tools += ["artifact_read"]
+    if args.receipt_dir:
+        server += ["--read-job", str(args.receipt_dir.resolve()), args.job_id]
+        tools += ["job_status"]
     config = StdioServerParameters(
         command=str(args.binary.resolve()), args=server, env=dict(os.environ)
     )
@@ -32,6 +35,20 @@ async def check(args, *, allow_exec=False, artifact=False):
             status = await session.call_tool("computer_status")
             assert not status.isError
             assert json.loads(status.content[0].text)["workspace"] == args.workspace
+            if args.receipt_dir:
+                receipt = await session.call_tool("job_status")
+                assert not receipt.isError, "approved job receipt could not be read"
+                expected_receipt = (
+                    {"state": "not_reserved"} if args.report_absent
+                    else {"state": "runtime_exited", "exit_code": 0}
+                )
+                assert json.loads(receipt.content[0].text) == expected_receipt, "unexpected receipt"
+                for override in ({"workspace": "other"}, {"job_id": "other"},
+                                 {"receipt_dir": str(args.receipt_dir.parent)}):
+                    denied = await session.call_tool("job_status", override)
+                    assert denied.isError, "job receipt grant accepted an override"
+                forbidden = await session.call_tool("guest_run", {"argv": ["/bin/true"]})
+                assert forbidden.isError, "readback session accepted a guest command"
             if allow_exec:
                 result = await session.call_tool("guest_run", {"argv": ["/bin/echo", "mcp-ok"]})
                 assert not result.isError
@@ -122,7 +139,13 @@ async def main():
     mode.add_argument("--expect-report", type=Path)
     mode.add_argument("--report-absent", action="store_true")
     mode.add_argument("--browser", action="store_true")
+    parser.add_argument("--receipt-dir", type=Path)
+    parser.add_argument("--job-id")
     args = parser.parse_args()
+    if bool(args.receipt_dir) != bool(args.job_id):
+        parser.error("--receipt-dir and --job-id must be specified together")
+    if args.receipt_dir and (args.expect_report is None and not args.report_absent):
+        parser.error("job receipt checks require a report readback mode")
     async with asyncio.timeout(55):
         if args.browser:
             await browser_check(args)

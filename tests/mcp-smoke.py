@@ -287,9 +287,20 @@ else:
                          binary, "example"]
             subprocess.run(sdk_check, env=env, check=True, timeout=60)
             subprocess.run(sdk_check + ["--browser"], env=env, check=True, timeout=60)
+            receipts = Path(root) / "receipts"
+            receipts.mkdir(mode=0o700)
+            subprocess.run([binary, "job", "run", receipts, "example", "build-report",
+                            "--", "/bin/echo", "mcp-ok"], env=env, check=True, timeout=10)
+            receipt_args = ["--receipt-dir", str(receipts), "--job-id", "build-report"]
             for _ in range(2):
-                subprocess.run(sdk_check + ["--expect-report", str(guest / "report.txt")],
+                subprocess.run(sdk_check + receipt_args +
+                               ["--expect-report", str(guest / "report.txt")],
                                env=env, check=True, timeout=60)
+            wrong = subprocess.run(sdk_check + receipt_args[:-1] +
+                                   ["never-ran", "--expect-report", str(guest / "report.txt")],
+                                   env=env, capture_output=True, timeout=60)
+            assert wrong.returncode == 1 and b"unexpected receipt" in wrong.stderr, wrong
             (guest / "report.txt").unlink()
-            subprocess.run(sdk_check + ["--report-absent"], env=env, check=True, timeout=60)
+            subprocess.run(sdk_check + receipt_args[:-1] + ["never-ran", "--report-absent"],
+                           env=env, check=True, timeout=60)
         print("Verified MCP stdio routing and opt-in with a Podman test double, not a real container.")

@@ -57,10 +57,15 @@ if "${agent[@]}" artifact read "$b" report.txt > "$scratch/other"; then
     exit 1
 fi
 test ! -s "$scratch/other"
-if [ -n "${AC_MCP_SDK_PYTHON:-}" ]; then
-    "$AC_MCP_SDK_PYTHON" tests/mcp-sdk-smoke.py "$bin" "$a" --runtime "$runtime" --expect-report "$scratch/before"
-    "$AC_MCP_SDK_PYTHON" tests/mcp-sdk-smoke.py "$bin" "$b" --runtime "$runtime" --report-absent
-fi
+check_readonly_sessions() {
+    if [ -n "${AC_MCP_SDK_PYTHON:-}" ]; then
+        local client=("$AC_MCP_SDK_PYTHON" tests/mcp-sdk-smoke.py)
+        local grant=(--runtime "$runtime" --receipt-dir "$receipts" --job-id build-report)
+        "${client[@]}" "$bin" "$a" "${grant[@]}" --expect-report "$scratch/before"
+        "${client[@]}" "$bin" "$b" "${grant[@]}" --report-absent
+    fi
+}
+check_readonly_sessions
 printf '\000\377\012soulsteads' > "$scratch/binary-expected"
 "${agent[@]}" artifact import "$a" binary.dat --binary < "$scratch/binary-expected"
 "${agent[@]}" artifact export "$a" binary.dat | cmp - "$scratch/binary-expected"
@@ -92,17 +97,14 @@ if "${agent[@]}" job run "$receipts" "$a" build-report -- "${report_job[@]}" 2> 
 fi
 grep -Fq 'not rerunning' "$scratch/replay-error"
 printf 'dispatch\n' > "$scratch/expected-dispatches"
-"${agent[@]}" artifact read "$a" dispatches.txt | cmp - "$scratch/expected-dispatches"
 "${agent[@]}" artifact read "$a" report.txt | cmp - "$scratch/before"
 "${agent[@]}" artifact read "$a" input.csv | cmp - "$scratch/input.csv"
 "${agent[@]}" artifact export "$a" binary.dat | cmp - "$scratch/binary-expected"
 test "$("${engine[@]}" container inspect -f '{{.HostConfig.NetworkMode}}' "soulsteads-ac-$a")" = none
 timeout 60s python3 tests/mcp-smoke.py "$bin" "$a" "$runtime"
 
-if [ -n "${AC_MCP_SDK_PYTHON:-}" ]; then
-    "$AC_MCP_SDK_PYTHON" tests/mcp-sdk-smoke.py "$bin" "$a" --runtime "$runtime" --expect-report "$scratch/before"
-    "$AC_MCP_SDK_PYTHON" tests/mcp-sdk-smoke.py "$bin" "$b" --runtime "$runtime" --report-absent
-fi
+check_readonly_sessions
+"${agent[@]}" artifact read "$a" dispatches.txt | cmp - "$scratch/expected-dispatches"
 
 # A preexisting name must not be adopted.
 "${engine[@]}" volume create "soulsteads-ac-$foreign-data"
