@@ -52,7 +52,9 @@ agent-computer job run "$HOME/agent-computer-receipts" example report-1 -- /bin/
 agent-computer job status "$HOME/agent-computer-receipts" example report-1
 ```
 
-Status does not contact the runtime. `runtime_exited` records the runtime command’s exit code, not proof that the intended output is correct. `outcome_unknown` means that no exit was recorded; the command may still be running, may have changed files, or may not have started. Inspect the workspace before deciding whether to start new work. Receipts store neither the command nor its output. Save files to the workspace and retrieve them as artifacts. Keep receipt directories on stable, operator-controlled storage; replacing or deleting one removes its no-replay history. This is not background execution or cancellation and adds no MCP permissions.
+Status does not contact the runtime. `runtime_exited` records the runtime command’s exit code, not proof that the intended output is correct. `outcome_unknown` means that no exit was recorded; the command may still be running, may have changed files, or may not have started. Inspect the workspace before deciding whether to start new work. Receipts store neither the command nor its output. Save files to the workspace and retrieve them as artifacts. Keep receipt directories on stable, operator-controlled storage; replacing or deleting one removes its no-replay history. This is not background execution or cancellation.
+
+To let a client read one receipt after reconnecting, the operator can start `agent-computer mcp example --read-job "$HOME/agent-computer-receipts" report-1`. This opts that connection into the no-argument `job_status` tool; it cannot select another job, read a host file, or start a command. MCP startup still verifies the workspace, but reading a receipt does not require a running container. For the saved output itself, opt into a separate `--read-artifact` filename.
 
 ## Bring an input file in and retrieve a saved report
 

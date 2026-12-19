@@ -22,6 +22,7 @@ import os, sys, time
 
 args = sys.argv[1:]
 assert args.pop(0) == "--remote=false"
+assert not Path(os.environ["JOB_TEST_FORBID_ENGINE"]).exists(), args
 if args[:2] == ["info", "--format"]:
     print({"{{.Host.Security.Rootless}}":"true","{{.Host.CgroupsVersion}}":"v2"}[args[2]])
 elif args[1:3] == ["inspect", "--format"]:
@@ -57,6 +58,7 @@ else:
         "PATH": str(root) + os.pathsep + os.environ["PATH"],
         "JOB_TEST_TRACE": str(trace),
         "JOB_TEST_RELEASE": str(root / "release"),
+        "JOB_TEST_FORBID_ENGINE": str(root / "forbid-engine"),
     }
 
     def cli(*args, **options):
@@ -134,6 +136,61 @@ else:
             assert any(code != 0 and b"not rerunning" in stderr
                        for code, _, stderr in exits), exits
     assert status("race") == {"state": "runtime_exited", "exit_code": 0}
+
+    def mcp_receipt(workspace, expected=None, job=None):
+        argv = [binary, "mcp", workspace]
+        if job is not None:
+            argv += ["--read-job", receipts, job]
+        with subprocess.Popen(argv, env=env, text=True, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            sequence = 0
+            def send(method, params=None, notify=False):
+                nonlocal sequence
+                sequence += 1
+                request = {"jsonrpc": "2.0", "method": method}
+                if params is not None:
+                    request["params"] = params
+                if not notify:
+                    request["id"] = sequence
+                child.stdin.write(json.dumps(request) + "\n")
+                child.stdin.flush()
+                if not notify:
+                    reply = json.loads(child.stdout.readline())
+                    assert reply["id"] == sequence, reply
+                    return reply["result"]
+            gate = root / "forbid-engine"
+            try:
+                send("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+                                    "clientInfo": {"name": "receipt-fixture", "version": "1"}})
+                send("notifications/initialized", notify=True)
+                gate.touch()
+                names = [t["name"] for t in send("tools/list")["tools"]]
+                assert names == ["computer_status"] + (["job_status"] if job is not None else [])
+                result = send("tools/call", {"name": "job_status"})
+                if job is None:
+                    assert result["isError"], result
+                else:
+                    assert not result["isError"], result
+                    assert json.loads(result["content"][0]["text"]) == expected, result
+                for selector in ({"job_id": "failed"}, {"workspace": "other"}, {"receipt_dir": str(root)}):
+                    assert send("tools/call", {"name": "job_status", "arguments": selector})["isError"]
+                child.stdin.close()
+                assert child.wait(timeout=5) == 0
+            finally:
+                gate.unlink(missing_ok=True)
+                if child.poll() is None:
+                    child.kill()
+
+    mcp_receipt("example")
+    mcp_receipt("example", {"state": "runtime_exited", "exit_code": 7}, "failed")
+    mcp_receipt("example", {"state": "not_reserved"}, "never-started")
+    for _ in range(2):
+        mcp_receipt("example", {"state": "runtime_exited", "exit_code": 0}, "ready")
+        mcp_receipt("example", {"state": "outcome_unknown"}, "interrupted")
+    for flags in (("--read-job",), ("--read-job", receipts, "../other"),
+                  ("--read-job", loose, "ready"), ("--read-job", receipts, "ready", "--read-job", receipts, "failed")):
+        assert cli("mcp", "example", *flags).returncode != 0
+
     assert trace.read_text().splitlines() == ["completed", "failed", "interrupted", "race-winner"]
     saved = [p.read_bytes() for p in receipts.rglob("*") if p.is_file()]
     assert sorted(saved) == [b"\0", b"\0", b"\7"], saved

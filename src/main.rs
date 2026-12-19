@@ -26,7 +26,7 @@ Usage (prefix a command with --runtime docker to use rootless Docker):
   agent-computer exec <workspace> -- <command> [args...]
   agent-computer job run <receipt-dir> <workspace> <job-id> -- <command> [args...]
   agent-computer job status <receipt-dir> <workspace> <job-id>
-  agent-computer mcp <workspace> [--allow-exec] [--allow-browser] [--read-artifact <filename>]
+  agent-computer mcp <workspace> [--allow-exec] [--allow-browser] [--read-artifact <filename>] [--read-job <receipt-dir> <job-id>]
   agent-computer artifact read <workspace> <filename>
   agent-computer artifact export <workspace> <filename> > local-file
   agent-computer artifact import <workspace> <filename> [--binary] < local-file
@@ -378,6 +378,7 @@ fn run(args: &[String]) -> Result<u8> {
             let mut allow_exec = false;
             let mut allow_browser = false;
             let mut artifact = None;
+            let mut read_job = None;
             let mut flags = flags.iter().copied();
             while let Some(flag) = flags.next() {
                 match flag {
@@ -388,12 +389,24 @@ fn run(args: &[String]) -> Result<u8> {
                         artifact::validate_name(name)?;
                         artifact = Some(name.to_owned());
                     }
+                    "--read-job" if read_job.is_none() => {
+                        let dir = flags
+                            .next()
+                            .ok_or("--read-job needs a receipt directory and job ID")?;
+                        let job = flags
+                            .next()
+                            .ok_or("--read-job needs a receipt directory and job ID")?;
+                        read_job = Some((dir, job));
+                    }
                     _ => return Err("invalid or repeated MCP option; see --help".into()),
                 }
             }
             let workspace = Workspace::new(id, runtime)?;
+            let receipt = read_job
+                .map(|(dir, job)| job_receipt::Receipt::new(dir, &workspace, job))
+                .transpose()?;
             runtime.doctor()?;
-            mcp::serve(&workspace, allow_exec, allow_browser, artifact)?;
+            mcp::serve(&workspace, allow_exec, allow_browser, artifact, receipt)?;
         }
         ["artifact", "import", id, name] | ["artifact", "import", id, name, "--binary"] => {
             artifact::validate_name(name)?;
