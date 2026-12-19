@@ -5,3 +5,10 @@
 <label for="q">Report form</label>
 <input id="q" style="position:absolute;left:20px;top:58px;width:200px">
 <button id="check" onclick="this.textContent='Activated'">Check</button>
+<div id="marker" aria-hidden="true" style="position:fixed;top:12px;left:12px;width:24px;height:24px;background:#b94b34;z-index:10"></div>
+<script>
+document.querySelector("#q").addEventListener("input", (event) => {
+  document.querySelector("#marker").style.backgroundColor =
+    event.target.value === "report-verified" ? "#21865a" : "#b94b34";
+});
+</script>

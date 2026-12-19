@@ -6,7 +6,6 @@ import base64
 import json
 import os
 from pathlib import Path
-import struct
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -53,6 +52,8 @@ async def check(args, *, allow_exec=False, artifact=False):
 
 
 async def browser_check(args):
+    from browser_frame import READY, SECOND_TAB, TYPED, assert_browser_frame
+
     server = ["--runtime", args.runtime, "mcp", args.workspace, "--allow-browser"]
     config = StdioServerParameters(
         command=str(args.binary.resolve()), args=server, env=dict(os.environ)
@@ -82,23 +83,27 @@ async def browser_check(args):
             assert initial["page"]["url"] == "file:///workspace/report.html"
             assert initial["page"]["title"] == "Fixture"
             assert {"role": "textbox", "name": "Report form"} in initial["nodes"]
-            image = await ok("screenshot")
-            assert image.type == "image" and image.mimeType == "image/png"
-            png = base64.b64decode(image.data, validate=True)
-            assert png[:8] == b"\x89PNG\r\n\x1a\n" and png[12:16] == b"IHDR"
-            assert struct.unpack(">II", png[16:24]) == (1024, 768)
+            async def frame(marker):
+                image = await ok("screenshot")
+                assert image.type == "image" and image.mimeType == "image/png"
+                assert_browser_frame(base64.b64decode(image.data, validate=True), marker)
+
+            await frame(READY)
 
             await ok("click", x=42, y=70)
-            await ok("type", text="local fixture input")
+            await ok("type", text="report-verified")
             focused = await decoded("inspect")
             assert focused["page"]["activeElement"] == "INPUT"
-            assert "local fixture input" not in json.dumps(focused), "input leaked through inspect"
+            assert "report-verified" not in json.dumps(focused), "input leaked through inspect"
+            await frame(TYPED)
             assert (await decoded("tab_open", file="next.html"))["active_tab"] == 2
             await ok("press_key", key="Tab")
             other = await decoded("inspect")
             assert other["page"]["url"] == "file:///workspace/next.html"
             assert other["page"]["activeElement"] == "INPUT"
+            await frame(SECOND_TAB)
             await ok("tab_select", tab=1)
+            await frame(TYPED)
             assert (await decoded("inspect"))["page"]["activeElement"] == "INPUT"
             await ok("press_key", key="Shift+Tab")
             assert (await decoded("inspect"))["page"]["activeElement"] != "INPUT"

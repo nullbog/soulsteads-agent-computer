@@ -7,18 +7,20 @@ methods directly, separately from the full Podman/Docker workspace integration.
 import base64
 import json
 from pathlib import Path
-import struct
 import subprocess
 import sys
 import tempfile
 import time
+
+from browser_frame import READY, SECOND_TAB, TYPED, assert_browser_frame
 
 
 binary = str(Path(sys.argv[1]).resolve())
 with tempfile.TemporaryDirectory() as folder:
     folder = Path(folder)
     html = folder / "fixture.html"
-    html.write_bytes((Path(__file__).with_name("fixtures") / "browser-report.html").read_bytes())
+    fixtures = Path(__file__).with_name("fixtures")
+    html.write_bytes((fixtures / "browser-report.html").read_bytes())
     with subprocess.Popen(
         ["/bin/sh", "-c", 'exec "$@" 3<&0 4>&1 1>&2', "browser-smoke", binary,
          "--headless", "--no-first-run", "--remote-debugging-pipe",
@@ -65,6 +67,22 @@ with tempfile.TemporaryDirectory() as folder:
         assert status["title"] == "Fixture"
         nodes = call("Accessibility.getFullAXTree", {"depth": 4})["nodes"]
         assert any(n.get("name", {}).get("value") == "Report form" for n in nodes)
+        def screenshot():
+            encoded = call("Page.captureScreenshot", {
+                "format": "png", "captureBeyondViewport": False,
+            })["data"]
+            return base64.b64decode(encoded, validate=True)
+
+        initial_frame = screenshot()
+        assert_browser_frame(initial_frame, READY)
+        # Positive control: a valid but static screenshot cannot prove typing.
+        try:
+            assert_browser_frame(initial_frame, TYPED)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError("static screenshot passed the typing assertion")
+
         for action in ("mousePressed", "mouseReleased"):
             call("Input.dispatchMouseEvent", {"type": action, "x": 42, "y": 70,
                                              "button": "left", "clickCount": 1})
@@ -100,18 +118,17 @@ with tempfile.TemporaryDirectory() as folder:
         assert evaluate("document.activeElement.value") == "report-verified"
         call("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": 100, "y": 100,
                                          "deltaX": 0, "deltaY": 100})
-        image = base64.b64decode(call("Page.captureScreenshot", {"format": "png",
-                                                                "captureBeyondViewport": False})["data"], validate=True)
-        assert image.startswith(b"\x89PNG\r\n\x1a\n")
-        assert struct.unpack(">II", image[16:24]) == (1024, 768)
+        assert_browser_frame(screenshot(), TYPED)
         first_tab, first_session = tab, attached
         second_page = folder / "second.html"
-        second_page.write_text('<title>Second tab</title><p>Second report</p>')
+        second_page.write_bytes((fixtures / "browser-next.html").read_bytes())
         second_tab = call("Target.createTarget", {"url": "about:blank"}, page=False)["targetId"]
         assert second_tab != first_tab
         attached = call("Target.attachToTarget", {"targetId": second_tab, "flatten": True},
                         page=False)["sessionId"]
         call("Target.activateTarget", {"targetId": second_tab}, page=False)
+        call("Emulation.setDeviceMetricsOverride", {"width": 1024, "height": 768,
+                                                  "deviceScaleFactor": 1, "mobile": False})
         assert "errorText" not in call("Page.navigate", {"url": second_page.as_uri()})
         for _ in range(40):
             actual = call("Runtime.evaluate", {"expression": "document.title",
@@ -121,8 +138,10 @@ with tempfile.TemporaryDirectory() as folder:
             time.sleep(0.1)
         else:
             raise AssertionError("second tab did not load")
+        assert_browser_frame(screenshot(), SECOND_TAB)
         call("Target.activateTarget", {"targetId": first_tab}, page=False)
         attached = first_session
+        assert_browser_frame(screenshot(), TYPED)
         same_value = call("Runtime.evaluate", {
             "expression": "document.querySelector('#q').value", "returnByValue": True,
         })["result"]["value"]
@@ -143,4 +162,4 @@ with tempfile.TemporaryDirectory() as folder:
             if str(err) != "Chromium closed while handling Browser.close":
                 raise
         assert child.wait(timeout=5) == 0
-print("Real Chromium verified: navigation, accessibility tree, click, typing, keyboard focus and activation, scroll, 1024x768 PNG, two isolated managed pages, tab close, and browser close.")
+print("Real Chromium verified: navigation, accessibility tree, click, typing, keyboard focus and activation, scroll, visible 1024x768 PNG transitions, two isolated managed pages, tab close, and browser close.")

@@ -20,12 +20,16 @@ def png_chunk(tag, data):
     return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
 
 
-PNG = (
-    b"\x89PNG\r\n\x1a\n"
-    + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1024, 768, 8, 2, 0, 0, 0))
-    + png_chunk(b"IDAT", zlib.compress(bytes((1 + 3 * 1024) * 768)))
-    + png_chunk(b"IEND", b"")
-)
+def fixture_png(color):
+    row = b"\0" + bytes(color) * 1024
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1024, 768, 8, 2, 0, 0, 0))
+        + png_chunk(b"IDAT", zlib.compress(row * 768))
+        + png_chunk(b"IEND", b"")
+    )
+
+
 tabs = {}
 next_tab = 1
 closing = None
@@ -107,11 +111,14 @@ while True:
             key_down = None
             tab["focused"] = params["modifiers"] == 0
     elif method == "Input.insertText":
-        assert tab["focused"] and params["text"] == "local fixture input"
+        assert tab["focused"] and params["text"] in ("local fixture input", "report-verified")
         tab["entered"] = params["text"]
     elif method == "Page.captureScreenshot":
         assert params == {"format": "png", "captureBeyondViewport": False}
-        result = {"data": base64.b64encode(PNG).decode()}
+        # Transport fixture only. Real Chromium independently renders these states.
+        color = ((56, 94, 172) if tab["url"].endswith("/next.html") else
+                 (33, 134, 90) if tab["entered"] == "report-verified" else (185, 75, 52))
+        result = {"data": base64.b64encode(fixture_png(color)).decode()}
     elif method != "Browser.close":
         raise AssertionError(method)
     # Unsolicited events must never be mistaken for the response.

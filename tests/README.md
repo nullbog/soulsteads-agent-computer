@@ -19,6 +19,8 @@ The script builds a report once, tests workspace separation, and compares exact 
 
 Running `python3 tests/mcp-smoke.py target/debug/agent-computer` without a workspace uses a local test double. Set `AC_MCP_SDK_PYTHON` here to test an actual SDK client against the compiled server without a real engine.
 
+Install Pillow in the disposable test environment for screenshot pixel checks. It is not needed by the standalone non-browser SDK modes.
+
 `tests/chromium-pipe-smoke.py` tests Chrome itself in an offline disposable environment, not Chrome inside these containers. The BusyBox fixture does not contain Chromium. To claim full browser qualification, use a browser-capable trusted image and exercise the browser MCP calls on each real, isolated runtime without disabling the browser sandbox.
 
 To run the browser MCP check, first start a **disposable** workspace built from a trusted local Chromium-capable image for the engine being tested. The image must provide `/usr/bin/chromium` and the normal guest utilities. Use an empty workspace named `browser-qa` and set `RUNTIME` to `podman` or `docker`:
@@ -26,8 +28,8 @@ To run the browser MCP check, first start a **disposable** workspace built from 
 ```bash
 bin="$PWD/target/debug/agent-computer"
 "$bin" --runtime "$RUNTIME" artifact import browser-qa report.html < tests/fixtures/browser-report.html
-"$bin" --runtime "$RUNTIME" artifact import browser-qa next.html < tests/fixtures/browser-report.html
+"$bin" --runtime "$RUNTIME" artifact import browser-qa next.html < tests/fixtures/browser-next.html
 "$AC_MCP_SDK_PYTHON" tests/mcp-sdk-smoke.py "$bin" browser-qa --runtime "$RUNTIME" --browser
 ```
 
-The SDK checks tab routing, focus, typing, key presses, and viewport PNG dimensions without enabling guest commands. The explicit local browser mode is also exercised against a test double; only a run in the actual Chromium-capable workspace qualifies an engine.
+The SDK checks tab routing, focus, typing, key presses, and viewport PNG dimensions and pixels before and after typing and switching tabs without enabling guest commands. The test double supplies synthetic frames to exercise the SDK path when Pillow is installed. A static screenshot fails the direct Chromium test’s negative control. Only a run in the actual Chromium-capable workspace qualifies an engine.
