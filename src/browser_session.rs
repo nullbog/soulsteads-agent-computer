@@ -1,7 +1,7 @@
 //! One offline, workspace-bound Chromium session over a private DevTools pipe.
 use super::{Result, Workspace, browser};
 use serde_json::{Value, json};
-use std::{process::Stdio, time::Duration};
+use std::{collections::BTreeMap, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{Child, ChildStdin, ChildStdout, Command},
@@ -12,13 +12,21 @@ const MAX_FRAME: u64 = 2 * 1024 * 1024;
 const CALL_TIMEOUT: Duration = Duration::from_secs(8);
 const WIDTH: u64 = 1024;
 const HEIGHT: u64 = 768;
+const MAX_TABS: usize = 4;
+
+struct Tab {
+    target: String,
+    session: String,
+}
 
 pub(super) struct Browser {
     child: Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
     sequence: u64,
-    page: String,
+    tabs: BTreeMap<u64, Tab>,
+    active: Option<u64>,
+    next_tab: u64,
     healthy: bool,
 }
 
@@ -77,37 +85,145 @@ impl Browser {
             input,
             output,
             sequence: 0,
-            page: String::new(),
+            tabs: BTreeMap::new(),
+            active: None,
+            next_tab: 1,
             healthy: true,
         };
-        let target = session
+        session.open_tab(file).await?;
+        Ok(session)
+    }
+
+    pub(super) fn list_tabs(&self) -> Result<Value> {
+        if !self.healthy {
+            return Err(
+                "browser tab state is uncertain; close this browser before continuing".into(),
+            );
+        }
+        Ok(json!({"active_tab":self.active, "tabs":self.tabs.keys().collect::<Vec<_>>() }))
+    }
+
+    pub(super) async fn open_tab(&mut self, file: &str) -> Result<Value> {
+        browser::local_file(file)?;
+        if self.tabs.len() >= MAX_TABS {
+            return Err("browser has the maximum of four managed tabs".into());
+        }
+        let id = self.next_tab;
+        self.next_tab = id.checked_add(1).ok_or("no browser tab IDs remain")?;
+        let previous = self.active;
+        let target = self
             .call("Target.createTarget", json!({"url":"about:blank"}), false)
             .await?;
-        let id = target["targetId"]
-            .as_str()
-            .ok_or("Chromium did not return a target")?;
-        let attached = session
+        let Some(target) = target["targetId"].as_str().map(str::to_owned) else {
+            self.healthy = false;
+            return Err("Chromium did not return a target".into());
+        };
+        let opened = self.attach_tab(id, &target, file).await;
+        if opened.is_err() {
+            self.tabs.remove(&id);
+            self.active = previous;
+            if !self.close_target(&target).await.unwrap_or(false) {
+                self.healthy = false;
+            } else if let Some(previous) = previous {
+                // Opening a new tab can change Chromium's focus even when it fails.
+                if self.select_tab(previous).await.is_err() {
+                    self.healthy = false;
+                }
+            }
+        }
+        opened
+    }
+
+    async fn attach_tab(&mut self, id: u64, target: &str, file: &str) -> Result<Value> {
+        let attached = self
             .call(
                 "Target.attachToTarget",
-                json!({"targetId":id,"flatten":true}),
+                json!({"targetId":target,"flatten":true}),
                 false,
             )
             .await?;
-        session.page = attached["sessionId"]
+        let session = attached["sessionId"]
             .as_str()
             .ok_or("Chromium did not attach to the page")?
             .to_owned();
-        session
-            .call(
-                "Emulation.setDeviceMetricsOverride",
-                json!({
-                    "width":WIDTH, "height":HEIGHT, "deviceScaleFactor":1, "mobile":false
-                }),
-                true,
-            )
+        self.tabs.insert(
+            id,
+            Tab {
+                target: target.to_owned(),
+                session,
+            },
+        );
+        self.select_tab(id).await?;
+        self.call(
+            "Emulation.setDeviceMetricsOverride",
+            json!({"width":WIDTH,"height":HEIGHT,"deviceScaleFactor":1,"mobile":false}),
+            true,
+        )
+        .await?;
+        let result = self.navigate(file).await?;
+        Ok(json!({"active_tab":id,"url":result["url"],"ready":true}))
+    }
+
+    pub(super) async fn select_tab(&mut self, id: u64) -> Result<Value> {
+        let target = &self
+            .tabs
+            .get(&id)
+            .ok_or("unknown managed browser tab")?
+            .target;
+        self.call("Target.activateTarget", json!({"targetId":target}), false)
             .await?;
-        session.navigate(file).await?;
-        Ok(session)
+        self.active = Some(id);
+        Ok(json!({"active_tab":id}))
+    }
+
+    async fn close_target(&mut self, target: &str) -> Result<bool> {
+        let response = self
+            .call("Target.closeTarget", json!({"targetId":target}), false)
+            .await?;
+        if response["success"].as_bool() != Some(true) {
+            return Ok(false);
+        }
+        // Chromium acknowledges the request before the target necessarily disappears.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let response = self.call("Target.getTargets", json!({}), false).await?;
+            let targets = response["targetInfos"]
+                .as_array()
+                .ok_or("Chromium did not return a target list")?;
+            if !targets.iter().any(|entry| entry["targetId"] == target) {
+                return Ok(true);
+            }
+            if Instant::now() >= deadline {
+                return Ok(false);
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    pub(super) async fn close_tab(&mut self, id: u64) -> Result<Value> {
+        let target = self
+            .tabs
+            .get(&id)
+            .ok_or("unknown managed browser tab")?
+            .target
+            .clone();
+        if self.tabs.len() == 1 {
+            return Err("use browser_close to close the last managed tab".into());
+        }
+        if !self.close_target(&target).await.unwrap_or(false) {
+            self.healthy = false;
+            return Err("Chromium did not confirm the tab closed".into());
+        }
+        self.tabs.remove(&id);
+        if self.active == Some(id) {
+            self.active = None;
+            let next = *self.tabs.keys().next().expect("remaining tab");
+            if self.select_tab(next).await.is_err() {
+                self.healthy = false;
+                return Err("closed the tab but could not confirm the next active tab".into());
+            }
+        }
+        Ok(json!({"closed_tab":id,"active_tab":self.active}))
     }
 
     async fn call(&mut self, method: &str, params: Value, page: bool) -> Result<Value> {
@@ -121,7 +237,11 @@ impl Browser {
         let id = self.sequence;
         let mut request = json!({"id":id,"method":method,"params":params});
         if page {
-            request["sessionId"] = json!(self.page);
+            let page = self
+                .active
+                .and_then(|id| self.tabs.get(&id))
+                .ok_or("no active managed browser tab")?;
+            request["sessionId"] = json!(page.session);
         }
         let mut data = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
         data.push(0);
@@ -217,7 +337,7 @@ impl Browser {
             .call("Accessibility.getFullAXTree", json!({"depth":4}), true)
             .await?;
         Ok(
-            json!({"page":status["result"]["value"],"viewport":{"width":WIDTH,"height":HEIGHT},"nodes":summarize(&tree)}),
+            json!({"active_tab":self.active,"page":status["result"]["value"],"viewport":{"width":WIDTH,"height":HEIGHT},"nodes":summarize(&tree)}),
         )
     }
 

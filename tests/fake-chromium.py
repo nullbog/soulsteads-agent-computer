@@ -26,9 +26,12 @@ PNG = (
     + png_chunk(b"IDAT", zlib.compress(b"\0\0\0\0"))
     + png_chunk(b"IEND", b"")
 )
-url = "about:blank"
-focused = False
-entered = ""
+tabs = {}
+next_tab = 1
+closing = None
+active = None
+browser_methods = ("Target.createTarget", "Target.attachToTarget", "Target.activateTarget",
+                   "Target.closeTarget", "Target.getTargets", "Browser.close")
 while True:
     b = bytearray()
     while (byte := sys.stdin.buffer.read(1)) != b"\0":
@@ -37,39 +40,61 @@ while True:
         b.extend(byte)
     request = json.loads(b)
     method, params = request["method"], request["params"]
-    if method not in ("Target.createTarget", "Target.attachToTarget", "Browser.close"):
-        assert request["sessionId"] == "attached-tab"
+    if method not in browser_methods:
+        assert request["sessionId"] == f"attached-{active}"
+        tab = tabs[active]
+    else:
+        assert "sessionId" not in request
     result = {}
     if method == "Target.createTarget":
-        result = {"targetId": "local-tab"}
+        target = f"local-{next_tab}"
+        tabs[next_tab] = {"url": "about:blank", "focused": False, "entered": ""}
+        next_tab += 1
+        result = {"targetId": target}
     elif method == "Target.attachToTarget":
-        assert params == {"targetId": "local-tab", "flatten": True}
-        result = {"sessionId": "attached-tab"}
+        target = int(params["targetId"].split("-")[-1])
+        assert target in tabs and params["flatten"] is True
+        result = {"sessionId": f"attached-{target}"}
+    elif method == "Target.activateTarget":
+        active = int(params["targetId"].split("-")[-1])
+        assert active in tabs
+    elif method == "Target.closeTarget":
+        target = int(params["targetId"].split("-")[-1])
+        assert target in tabs and closing is None
+        closing = target
+        result = {"success": True}
+    elif method == "Target.getTargets":
+        result = {"targetInfos": [{"targetId": f"local-{key}"} for key in tabs]}
+        if closing is not None:
+            del tabs[closing]
+            closing = None
     elif method == "Emulation.setDeviceMetricsOverride":
         assert params == {"width": 1024, "height": 768, "deviceScaleFactor": 1, "mobile": False}
     elif method == "Page.navigate":
-        url = params["url"]
-        assert url in ("file:///workspace/report.html", "file:///workspace/next.html")
-        result = {"frameId": "fixture"}
+        tab["url"] = params["url"]
+        assert tab["url"] in ("file:///workspace/report.html", "file:///workspace/next.html",
+                              "file:///workspace/missing.html")
+        result = ({"errorText": "ERR_FILE_NOT_FOUND"} if tab["url"].endswith("/missing.html")
+                  else {"frameId": "fixture"})
     elif method == "Runtime.evaluate":
         assert params["returnByValue"] is True
         if params["expression"] == "({url:location.href,state:document.readyState})":
-            result = {"result": {"value": {"url": url, "state": "complete"}}}
+            result = {"result": {"value": {"url": tab["url"], "state": "complete"}}}
         else:
             assert params["expression"].startswith("({title:document.title.slice")
-            result = {"result": {"value": {"url": url, "title": "Fixture", "activeElement": "INPUT" if focused else "BODY"}}}
+            result = {"result": {"value": {"url": tab["url"], "title": "Fixture", "activeElement": "INPUT" if tab["focused"] else "BODY"}}}
     elif method == "Accessibility.getFullAXTree":
         assert params == {"depth": 4}
-        result = {"nodes": [{"ignored": False, "role": {"value": "textbox"}, "name": {"value": "Report form"}, "value": {"value": entered}}]}
+        result = {"nodes": [{"ignored": False, "role": {"value": "textbox"}, "name": {"value": "Report form"}, "value": {"value": tab["entered"]}}]}
     elif method == "Input.dispatchMouseEvent":
         if params["type"] == "mouseWheel":
             assert params["deltaY"] == 400
         else:
             assert (params["x"], params["y"]) == (42, 70)
-            focused = params["type"] == "mouseReleased"
+            tab["focused"] = params["type"] == "mouseReleased"
     elif method == "Input.insertText":
-        assert focused and params["text"] == "local fixture input"
-        entered = params["text"]
+        assert tab["focused"] and params["text"] == "local fixture input"
+        tab["entered"] = params["text"]
     elif method == "Page.captureScreenshot":
         assert params == {"format": "png", "captureBeyondViewport": False}
         result = {"data": base64.b64encode(PNG).decode()}

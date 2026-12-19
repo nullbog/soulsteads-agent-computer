@@ -80,10 +80,43 @@ with tempfile.TemporaryDirectory() as folder:
                                                                 "captureBeyondViewport": False})["data"], validate=True)
         assert image.startswith(b"\x89PNG\r\n\x1a\n")
         assert struct.unpack(">II", image[16:24]) == (1024, 768)
+        first_tab, first_session = tab, attached
+        second_page = folder / "second.html"
+        second_page.write_text('<title>Second tab</title><p>Second report</p>')
+        second_tab = call("Target.createTarget", {"url": "about:blank"}, page=False)["targetId"]
+        assert second_tab != first_tab
+        attached = call("Target.attachToTarget", {"targetId": second_tab, "flatten": True},
+                        page=False)["sessionId"]
+        call("Target.activateTarget", {"targetId": second_tab}, page=False)
+        assert "errorText" not in call("Page.navigate", {"url": second_page.as_uri()})
+        for _ in range(40):
+            actual = call("Runtime.evaluate", {"expression": "document.title",
+                                                "returnByValue": True})["result"]["value"]
+            if actual == "Second tab":
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("second tab did not load")
+        call("Target.activateTarget", {"targetId": first_tab}, page=False)
+        attached = first_session
+        same_value = call("Runtime.evaluate", {
+            "expression": "document.querySelector('#q').value", "returnByValue": True,
+        })["result"]["value"]
+        assert same_value == "report-verified", same_value
+        assert call("Target.closeTarget", {"targetId": second_tab}, page=False)["success"] is True
+        for _ in range(40):
+            live_targets = call("Target.getTargets", page=False)["targetInfos"]
+            ids = {t["targetId"] for t in live_targets}
+            assert first_tab in ids
+            if second_tab not in ids:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("second tab was not removed")
         try:
             call("Browser.close", page=False)
         except AssertionError as err:
             if str(err) != "Chromium closed while handling Browser.close":
                 raise
         assert child.wait(timeout=5) == 0
-print("Real Chromium verified: navigation, accessibility tree, click, typing, scroll, 1024x768 PNG, and close.")
+print("Real Chromium verified: navigation, accessibility tree, click, typing, scroll, 1024x768 PNG, two isolated managed pages, tab close, and browser close.")

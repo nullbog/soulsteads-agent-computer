@@ -56,10 +56,11 @@ For interactive control, pass `--allow-browser` after the workspace name in the 
 
 | Tool | What it does |
 | --- | --- |
-| `browser_open` | Open one live Chromium page using a named profile and a workspace HTML filename. |
+| `browser_open` | Start live Chromium using a named profile and a local HTML file. |
 | `browser_inspect` | Return the title, URL, focus, viewport, and a bounded accessibility tree. |
 | `browser_screenshot` | Return a 1024×768 viewport PNG as MCP image content. |
 | `browser_click`, `browser_type`, `browser_scroll` | Click viewport coordinates, insert text at focus, or scroll. |
-| `browser_navigate`, `browser_close` | Open another workspace HTML file in the same page, or close Chromium. |
+| `browser_tab_open`, `browser_tab_list`, `browser_tab_select`, `browser_tab_close` | Manage up to four local tabs; select one before inspecting or interacting with it. |
+| `browser_navigate`, `browser_close` | Open another workspace HTML file in the active tab, or close Chromium. |
 
-The live page is scoped to one MCP connection. Its browser profile stays on the workspace volume. Controls use a private DevTools pipe with no listening port, no host browser profile, and no disabled Chromium sandbox. This is an offline local-file preview; multiple tabs, public web browsing, and desktop takeover are not included.
+Live tabs and their numeric IDs are scoped to one MCP connection. Its browser profile stays on the workspace volume. Controls use a private DevTools pipe with no listening port, no host browser profile, and no disabled Chromium sandbox. This is an offline local-file preview; public web browsing and desktop takeover are not included.

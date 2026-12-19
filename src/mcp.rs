@@ -49,7 +49,7 @@ struct BrowserState {
     exit_unconfirmed: bool,
 }
 
-const INTERACTIVE_TOOLS: [&str; 8] = [
+const INTERACTIVE_TOOLS: [&str; 12] = [
     "browser_open",
     "browser_navigate",
     "browser_inspect",
@@ -58,6 +58,10 @@ const INTERACTIVE_TOOLS: [&str; 8] = [
     "browser_type",
     "browser_scroll",
     "browser_close",
+    "browser_tab_open",
+    "browser_tab_list",
+    "browser_tab_select",
+    "browser_tab_close",
 ];
 
 fn browser_tool(
@@ -78,7 +82,7 @@ fn interactive_tools() -> Vec<Value> {
     vec![
         browser_tool(
             "browser_open",
-            "Open one interactive offline Chromium page until browser_close or disconnect.",
+            "Open an interactive offline Chromium session with one managed tab.",
             json!({"profile":{"type":"string"},"file":{"type":"string"}}),
             &["profile", "file"],
             false,
@@ -130,6 +134,34 @@ fn interactive_tools() -> Vec<Value> {
             "Close the active Chromium process; retain the workspace profile.",
             json!({}),
             &[],
+            false,
+        ),
+        browser_tool(
+            "browser_tab_open",
+            "Open a local workspace HTML file in a new managed tab.",
+            json!({"file":{"type":"string"}}),
+            &["file"],
+            false,
+        ),
+        browser_tool(
+            "browser_tab_list",
+            "List managed tab IDs and the active tab.",
+            json!({}),
+            &[],
+            true,
+        ),
+        browser_tool(
+            "browser_tab_select",
+            "Select a managed tab in this browser session.",
+            json!({"tab":{"type":"integer","minimum":1}}),
+            &["tab"],
+            false,
+        ),
+        browser_tool(
+            "browser_tab_close",
+            "Close a managed tab; use browser_close for the last tab.",
+            json!({"tab":{"type":"integer","minimum":1}}),
+            &["tab"],
             false,
         ),
     ]
@@ -277,7 +309,8 @@ async fn interactive(
         .ok_or("browser arguments must be an object")?;
     let required: &[&str] = match name {
         "browser_open" => &["profile", "file"],
-        "browser_navigate" => &["file"],
+        "browser_navigate" | "browser_tab_open" => &["file"],
+        "browser_tab_select" | "browser_tab_close" => &["tab"],
         "browser_click" => &["x", "y"],
         "browser_type" => &["text"],
         "browser_scroll" => &["delta_y"],
@@ -296,7 +329,7 @@ async fn interactive(
         object
             .get(key)
             .and_then(Value::as_u64)
-            .ok_or("expected nonnegative coordinates")
+            .ok_or("expected a nonnegative integer")
     };
     if name == "browser_open" {
         if state.live.is_some() {
@@ -313,7 +346,9 @@ async fn interactive(
         let process = Browser::open(workspace, profile, file).await?;
         state.live = Some(process);
         state.exit_unconfirmed = false;
-        return Ok(tool_result(Ok(json!({"open":true,"profile":profile}))));
+        return Ok(tool_result(Ok(
+            json!({"open":true,"profile":profile,"active_tab":1}),
+        )));
     }
     if name == "browser_close" {
         let Some(browser) = state.live.take() else {
@@ -334,6 +369,10 @@ async fn interactive(
     }
     let value = match name {
         "browser_navigate" => browser.navigate(string("file")?).await?,
+        "browser_tab_open" => browser.open_tab(string("file")?).await?,
+        "browser_tab_list" => browser.list_tabs()?,
+        "browser_tab_select" => browser.select_tab(unsigned("tab")?).await?,
+        "browser_tab_close" => browser.close_tab(unsigned("tab")?).await?,
         "browser_inspect" => browser.inspect().await?,
         "browser_click" => browser.click(unsigned("x")?, unsigned("y")?).await?,
         "browser_type" => browser.type_text(string("text")?).await?,

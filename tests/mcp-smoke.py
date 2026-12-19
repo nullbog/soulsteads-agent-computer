@@ -48,7 +48,8 @@ def session(binary, workspace, env, *, allow_exec=False, allow_browser=False, ar
             + (["guest_run"] if allow_exec else [])
             + (["browser_status", "browser_render", "browser_open", "browser_navigate",
                 "browser_inspect", "browser_screenshot", "browser_click", "browser_type",
-                "browser_scroll", "browser_close"] if allow_browser else [])
+                "browser_scroll", "browser_close", "browser_tab_open", "browser_tab_list",
+                "browser_tab_select", "browser_tab_close"] if allow_browser else [])
         )
         assert not request("tools/call", {"name": "computer_status"})["isError"]
         assert request("tools/call", {
@@ -104,6 +105,32 @@ def session(binary, workspace, env, *, allow_exec=False, allow_browser=False, ar
             shot = browser("screenshot")["content"][0]
             assert shot["type"] == "image" and shot["mimeType"] == "image/png"
             assert base64.b64decode(shot["data"]).startswith(b"\x89PNG\r\n\x1a\n")
+            def value(name, **arguments):
+                response = browser(name, **arguments)
+                assert not response["isError"], response
+                return json.loads(response["content"][0]["text"])
+
+            assert value("tab_list") == {"active_tab": 1, "tabs": [1]}
+            assert browser("tab_close", tab=1)["isError"]
+            assert browser("tab_open", file="https://example.invalid")["isError"]
+            assert value("tab_open", file="next.html")["active_tab"] == 2
+            assert value("inspect")["page"]["activeElement"] == "BODY"
+            assert value("inspect")["page"]["url"].endswith("/next.html")
+            assert value("tab_select", tab=1)["active_tab"] == 1
+            assert value("inspect")["page"]["activeElement"] == "INPUT"
+            assert value("inspect")["page"]["url"].endswith("/report.html")
+            for expected in (3, 4):
+                assert value("tab_open", file="next.html")["active_tab"] == expected
+            assert browser("tab_open", file="next.html")["isError"]
+            assert browser("tab_select", tab=999)["isError"]
+            assert value("tab_close", tab=4) == {"closed_tab": 4, "active_tab": 1}
+            assert browser("tab_select", tab=4)["isError"]
+            assert value("tab_open", file="next.html")["active_tab"] == 5
+            assert value("tab_list") == {"active_tab": 5, "tabs": [1, 2, 3, 5]}
+            assert value("tab_close", tab=2) == {"closed_tab": 2, "active_tab": 5}
+            assert browser("tab_open", file="missing.html")["isError"]
+            assert value("tab_list") == {"active_tab": 5, "tabs": [1, 3, 5]}
+            assert value("inspect")["page"]["url"].endswith("/next.html")
             assert not browser("navigate", file="next.html")["isError"]
             assert not browser("close")["isError"]
             assert browser("screenshot")["isError"]
