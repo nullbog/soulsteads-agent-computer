@@ -47,7 +47,7 @@ if "${agent[@]}" artifact read "$b" report.txt > "$scratch/other"; then
 fi
 test ! -s "$scratch/other"
 printf '\000\377\012soulsteads' > "$scratch/binary-expected"
-"${agent[@]}" exec "$a" -- /bin/sh -c 'printf "\000\377\012soulsteads" > binary.dat'
+"${agent[@]}" artifact import "$a" binary.dat --binary < "$scratch/binary-expected"
 "${agent[@]}" artifact export "$a" binary.dat | cmp - "$scratch/binary-expected"
 if "${agent[@]}" artifact export "$b" binary.dat > "$scratch/other-export"; then
     echo "unexpectedly read another workspace's binary artifact" >&2

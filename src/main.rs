@@ -26,7 +26,7 @@ Usage (prefix a command with --runtime docker to use rootless Docker):
   agent-computer mcp <workspace> [--allow-exec] [--allow-browser] [--read-artifact <filename>]
   agent-computer artifact read <workspace> <filename>
   agent-computer artifact export <workspace> <filename> > local-file
-  agent-computer artifact import <workspace> <filename> < local-file
+  agent-computer artifact import <workspace> <filename> [--binary] < local-file
   agent-computer browser status <workspace>
   agent-computer browser render <workspace> <profile> <file.html>
 
@@ -392,10 +392,11 @@ fn run(args: &[String]) -> Result<u8> {
             runtime.doctor()?;
             mcp::serve(&workspace, allow_exec, allow_browser, artifact)?;
         }
-        ["artifact", "import", id, name] => {
+        ["artifact", "import", id, name] | ["artifact", "import", id, name, "--binary"] => {
             artifact::validate_name(name)?;
             let workspace = Workspace::new(id, runtime)?;
-            let input = artifact::bounded_text(io::stdin().lock())?;
+            let binary = args.last() == Some(&"--binary");
+            let input = artifact::bounded_input(io::stdin().lock(), binary)?;
             runtime.doctor()?;
             artifact::import(&workspace, name, input)?;
             println!("imported: {name}");

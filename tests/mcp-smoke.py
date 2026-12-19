@@ -228,11 +228,28 @@ else:
             os.close(slave)
             os.close(master)
         session(binary, "example", env, artifact="binary.dat")
-        def imported(name, data, *, fault=False):
-            return subprocess.run([binary, "artifact", "import", "example", name],
+        def imported(name, data, *, fault=False, raw=False):
+            args = [binary, "artifact", "import", "example", name]
+            if raw:
+                args += ["--binary"]
+            return subprocess.run(args,
                                   env=env | ({"AC_FIXTURE_SHORT_INPUT": "1"} if fault else {}),
                                   input=data, capture_output=True)
 
+        full = imported("import.dat", binary_artifact, raw=True)
+        assert full.returncode == 0 and export("import.dat").stdout == binary_artifact, full.stderr
+        assert imported("import.dat", b"new content", raw=True).returncode
+        assert export("import.dat").stdout == binary_artifact
+        oversized = imported("binary-large.dat", binary_artifact + b"x", raw=True)
+        assert oversized.returncode and b"2 MiB binary" in oversized.stderr
+        assert imported("binary-short.dat", binary_artifact, raw=True, fault=True).returncode
+        assert imported("binary-not-opted-in.dat", b"\xff").returncode
+        assert imported("bad/target.dat", b"\xff", raw=True).returncode
+        for name in ("binary-large.dat", "binary-short.dat", "binary-not-opted-in.dat"):
+            assert not (guest / name).exists()
+        assert imported("binary-empty.dat", b"", raw=True).returncode == 0
+        assert export("binary-empty.dat").returncode == 0
+        assert export("binary-empty.dat").stdout == b""
         data = "item,total\npiñata,42\n".encode()
         assert imported("input.csv", data).returncode == 0
         assert (guest / "input.csv").read_bytes() == data

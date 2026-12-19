@@ -2,6 +2,8 @@
 use super::{MAX_OUTPUT, Result, Workspace, guest_exec_with_input, guest_exec_with_limits};
 use std::io::Read;
 
+const BINARY_LIMIT: usize = 2 * 1024 * 1024;
+
 pub(super) fn validate_name(name: &str) -> Result<()> {
     if name.is_empty()
         || name.len() > 128
@@ -57,20 +59,27 @@ pub(super) fn read(workspace: &Workspace, name: &str) -> Result<String> {
 }
 
 pub(super) fn export(workspace: &Workspace, name: &str) -> Result<Vec<u8>> {
-    read_bytes(workspace, name, 2 * 1024 * 1024, "2 MiB export")
+    read_bytes(workspace, name, BINARY_LIMIT, "2 MiB export")
 }
 
 /// Consume at most one byte beyond the limit, before starting any guest command.
-pub(super) fn bounded_text(input: impl Read) -> Result<Vec<u8>> {
+pub(super) fn bounded_input(input: impl Read, binary: bool) -> Result<Vec<u8>> {
+    let (limit, cap_name) = if binary {
+        (BINARY_LIMIT, "2 MiB binary")
+    } else {
+        (MAX_OUTPUT, "32 KiB text")
+    };
     let mut data = Vec::new();
     input
-        .take(MAX_OUTPUT as u64 + 1)
+        .take(limit as u64 + 1)
         .read_to_end(&mut data)
         .map_err(|e| format!("could not read artifact stdin: {e}"))?;
-    if data.len() > MAX_OUTPUT {
-        return Err("artifact exceeds the 32 KiB text limit".into());
+    if data.len() > limit {
+        return Err(format!("artifact exceeds the {cap_name} limit"));
     }
-    std::str::from_utf8(&data).map_err(|_| "artifact is not valid UTF-8")?;
+    if !binary {
+        std::str::from_utf8(&data).map_err(|_| "artifact is not valid UTF-8")?;
+    }
     Ok(data)
 }
 
