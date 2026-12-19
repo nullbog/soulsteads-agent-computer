@@ -42,6 +42,12 @@ The adapter uses the [official Rust MCP SDK](https://github.com/modelcontextprot
 
 The adapter has no network listener. It is intended for a trusted local operator, not remote or mutually untrusted tenants. A timeout or disconnect can leave partial guest effects; inspect the workspace before retrying.
 
+## Retrieve a saved report
+
+An operator can run `agent-computer artifact read example report.txt` to retrieve the exact UTF-8 bytes of a saved report. To let a new MCP session read just that file without giving it command access, configure `["mcp", "example", "--read-artifact", "report.txt"]` and call `artifact_read` with no arguments. Start the workspace first if it is stopped. The file remains on the workspace volume; reading it does not run the original job again.
+
+Use a guest image with `/bin/sh`, `/bin/readlink`, and `/bin/head`. This preview accepts a single regular file in the workspace root, up to 32 KiB. Links, directories, binary files, and paths outside the workspace are refused. The grant is for a filename, not an immutable snapshot; treat its contents as untrusted data and do not grant access to secrets.
+
 ## Work with a browser inside the computer
 
 Use a trusted workspace image containing `/usr/bin/chromium`. Check it with `agent-computer browser status example`. For a local `report.html`, use `agent-computer browser render example reports report.html`. Chromium launches with its own named profile under the workspace, renders the local file, and exits. It returns bounded DOM output and uses no remote debugging listener. The browser's sandbox remains enabled; if an image cannot launch with the sandbox, this command reports the failure.

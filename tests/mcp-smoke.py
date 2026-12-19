@@ -9,8 +9,10 @@ import sys
 import tempfile
 
 
-def session(binary, workspace, env, *, allow_exec=False, allow_browser=False, verify=None):
+def session(binary, workspace, env, *, allow_exec=False, allow_browser=False, artifact=None, expected=None, verify=None):
     args = [binary, "--runtime", runtime, "mcp", workspace] + (["--allow-exec"] if allow_exec else []) + (["--allow-browser"] if allow_browser else [])
+    if artifact is not None:
+        args += ["--read-artifact", artifact]
     with subprocess.Popen(
         args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, text=True,
@@ -41,7 +43,9 @@ def session(binary, workspace, env, *, allow_exec=False, allow_browser=False, ve
         })["protocolVersion"] == "2025-11-25"
         request("notifications/initialized", notify=True)
         assert [t["name"] for t in request("tools/list")["tools"]] == (
-            (["computer_status", "guest_run"] if allow_exec else ["computer_status"])
+            ["computer_status"]
+            + (["artifact_read"] if artifact is not None else [])
+            + (["guest_run"] if allow_exec else [])
             + (["browser_status", "browser_render", "browser_open", "browser_navigate",
                 "browser_inspect", "browser_screenshot", "browser_click", "browser_type",
                 "browser_scroll", "browser_close"] if allow_browser else [])
@@ -58,6 +62,15 @@ def session(binary, workspace, env, *, allow_exec=False, allow_browser=False, ve
             assert json.loads(result["content"][0]["text"])["stdout"] == "mcp-ok\n"
         else:
             assert result["isError"]
+        art = request("tools/call", {"name": "artifact_read"})
+        if expected is not None:
+            assert not art["isError"], art
+            received = json.loads(art["content"][0]["text"])
+            assert received == {"filename": artifact, "text": expected}, received
+        else:
+            assert art["isError"], art
+        for override in [{"workspace": "other"}, {"filename": "private.txt"}]:
+            assert request("tools/call", {"name": "artifact_read", "arguments": override})["isError"]
         if allow_browser:
             probe = request("tools/call", {"name": "browser_status"})
             assert not probe["isError"], probe
@@ -106,7 +119,10 @@ if len(sys.argv) >= 3:
     workspace = sys.argv[2]
     session(binary, workspace, os.environ.copy())
     session(binary, workspace, os.environ.copy(), allow_exec=True)
-    print("Verified MCP stdio against a local rootless container runtime.")
+    session(binary, workspace, os.environ.copy(), artifact="report.txt", expected="report:v1\n")
+    session(binary, workspace, os.environ.copy(), artifact="report.txt", expected="report:v1\n")
+    session(binary, workspace, os.environ.copy(), artifact="private.txt")
+    print("Verified Artifact read after MCP reconnect and workspace recreation.\nVerified MCP stdio against a local rootless container runtime.")
 else:
     with tempfile.TemporaryDirectory() as root:
         p = Path(root) / "podman"
@@ -114,6 +130,7 @@ else:
             '#!/bin/sh\n'
             '[ "$1" = --remote=false ] || exit 41\nshift\n'
             'if [ "$1" = exec ] && [ "$2" = -i ]; then shift 2; exec python3 "$AC_FAKE_CHROMIUM" "$@"; fi\n'
+            'if [ "$1" = exec ] && [ "${12}" = artifact-read ]; then shift 10; exec python3 "$AC_ARTIFACT_FIXTURE" "$@"; fi\n'
             'case "$* " in\n'
             '  "info --format {{.Host.Security.Rootless}} ") echo true;;\n'
             '  "info --format {{.Host.CgroupsVersion}} ") echo v2;;\n'
@@ -127,7 +144,29 @@ else:
         )
         p.chmod(0o700)
         env = os.environ | {"PATH": root + os.pathsep + os.environ["PATH"], "AC_FAKE_CHROMIUM": str(Path(__file__).with_name("fake-chromium.py").resolve())}
+        guest = Path(root) / "guest"
+        guest.mkdir()
+        (guest / "report.txt").write_bytes("report:v1\nnaïve\n".encode())
+        (guest / "bad.txt").write_bytes(b"\xff")
+        (guest / "large.txt").write_bytes(b"." * 32769)
+        (guest / "at-limit.txt").write_bytes(b"." * 32768)
+        (Path(root) / "outside.txt").write_text("do not read")
+        (guest / "link.txt").symlink_to(Path(root) / "outside.txt")
+        (guest / "nested").mkdir()
+        os.mkfifo(guest / "pipe.txt")
+        env |= {"AC_ARTIFACT_FIXTURE": str(Path(__file__).with_name("artifact-fixture.py").resolve()),
+                "AC_FIXTURE_WORKSPACE": str(guest)}
         session(binary, "example", env)
+        for _ in range(2):
+            session(binary, "example", env, artifact="report.txt", expected="report:v1\nnaïve\n")
+        for rejected in ["private.txt", "bad.txt", "large.txt", "link.txt", "nested", "pipe.txt"]:
+            session(binary, "example", env, artifact=rejected)
+        session(binary, "example", env, artifact="at-limit.txt", expected="." * 32768)
+        command = [binary, "artifact", "read", "example", "report.txt"]
+        read = subprocess.run(command, env=env, check=True, stdout=subprocess.PIPE)
+        assert read.stdout == (guest / "report.txt").read_bytes()
+        invalid = subprocess.run(command[:-1] + ["../outside.txt"], env=env, capture_output=True)
+        assert invalid.returncode and not invalid.stdout
         session(binary, "example", env, allow_exec=True)
         session(binary, "example", env, allow_browser=True)
         print("Verified MCP stdio routing and opt-in with a Podman test double, not a real container.")

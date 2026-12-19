@@ -19,7 +19,8 @@ function cleanup {
         "${engine[@]}" volume rm "soulsteads-ac-$w-data" >/dev/null 2>&1 || true
     done
 }
-trap cleanup EXIT
+scratch=$(mktemp -d)
+trap 'cleanup; rm -rf "$scratch"' EXIT
 
 "${agent[@]}" doctor
 "${agent[@]}" init "$a" "$image"
@@ -31,6 +32,13 @@ trap cleanup EXIT
 "${agent[@]}" status "$a" | grep -Fx "$a: running"
 "${agent[@]}" exec "$a" -- /bin/sh -c 'test "$(id -u)" = 1000 && printf "report:v1\n" > /workspace/report.txt'
 "${agent[@]}" exec "$b" -- /bin/sh -c 'test ! -e /workspace/report.txt'
+"${agent[@]}" artifact read "$a" report.txt > "$scratch/before"
+printf 'report:v1\n' | cmp - "$scratch/before"
+if "${agent[@]}" artifact read "$b" report.txt > "$scratch/other"; then
+    echo "unexpectedly read another workspace's artifact" >&2
+    exit 1
+fi
+test ! -s "$scratch/other"
 "${agent[@]}" stop "$a"
 "${agent[@]}" stop "$a"
 "${agent[@]}" status "$a" | grep -Fx "$a: stopped"
@@ -39,14 +47,14 @@ if "${agent[@]}" exec "$a" -- /bin/echo stopped; then
     exit 1
 fi
 "${agent[@]}" start "$a"
-test "$("${agent[@]}" exec "$a" -- /bin/cat /workspace/report.txt)" = 'report:v1'
+"${agent[@]}" artifact read "$a" report.txt | cmp - "$scratch/before"
 
 # The owner can explicitly replace the container while reusing its volume.
 "${agent[@]}" stop "$a"
 "${engine[@]}" rm "soulsteads-ac-$a"
 "${agent[@]}" init "$a" "$image"
 "${agent[@]}" start "$a"
-test "$("${agent[@]}" exec "$a" -- /bin/cat /workspace/report.txt)" = 'report:v1'
+"${agent[@]}" artifact read "$a" report.txt | cmp - "$scratch/before"
 test "$("${engine[@]}" container inspect -f '{{.HostConfig.NetworkMode}}' "soulsteads-ac-$a")" = none
 timeout 60s python3 tests/mcp-smoke.py "$bin" "$a" "$runtime"
 

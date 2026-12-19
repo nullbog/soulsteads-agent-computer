@@ -1,3 +1,4 @@
+mod artifact;
 mod browser;
 mod browser_session;
 mod mcp;
@@ -22,7 +23,8 @@ Usage (prefix a command with --runtime docker to use rootless Docker):
   agent-computer status <workspace>
   agent-computer stop <workspace>
   agent-computer exec <workspace> -- <command> [args...]
-  agent-computer mcp <workspace> [--allow-exec] [--allow-browser]
+  agent-computer mcp <workspace> [--allow-exec] [--allow-browser] [--read-artifact <filename>]
+  agent-computer artifact read <workspace> <filename>
   agent-computer browser status <workspace>
   agent-computer browser render <workspace> <profile> <file.html>
 
@@ -328,16 +330,33 @@ fn run(args: &[String]) -> Result<u8> {
         ["mcp", id, flags @ ..] => {
             let mut allow_exec = false;
             let mut allow_browser = false;
-            for flag in flags {
-                match *flag {
+            let mut artifact = None;
+            let mut flags = flags.iter().copied();
+            while let Some(flag) = flags.next() {
+                match flag {
                     "--allow-exec" if !allow_exec => allow_exec = true,
                     "--allow-browser" if !allow_browser => allow_browser = true,
+                    "--read-artifact" if artifact.is_none() => {
+                        let name = flags.next().ok_or("--read-artifact needs a filename")?;
+                        artifact::validate_name(name)?;
+                        artifact = Some(name.to_owned());
+                    }
                     _ => return Err("invalid or repeated MCP option; see --help".into()),
                 }
             }
             let workspace = Workspace::new(id, runtime)?;
             runtime.doctor()?;
-            mcp::serve(&workspace, allow_exec, allow_browser)?;
+            mcp::serve(&workspace, allow_exec, allow_browser, artifact)?;
+        }
+        ["artifact", "read", id, name] => {
+            artifact::validate_name(name)?;
+            let workspace = Workspace::new(id, runtime)?;
+            runtime.doctor()?;
+            let content = artifact::read(&workspace, name)?;
+            io::stdout()
+                .lock()
+                .write_all(content.as_bytes())
+                .map_err(|e| format!("could not write artifact: {e}"))?;
         }
         ["browser", "status", id] => {
             let workspace = Workspace::new(id, runtime)?;
