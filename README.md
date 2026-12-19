@@ -63,6 +63,7 @@ For interactive control, pass `--allow-browser` after the workspace name in the 
 | `browser_open` | Start live Chromium using a named profile and a local HTML file. |
 | `browser_inspect` | Return the title, URL, focus, viewport, and a bounded accessibility tree. |
 | `browser_screenshot` | Return a 1024×768 viewport PNG as MCP image content. |
+| `browser_press_key` | Tab through controls, use arrow keys, or activate the focused control with Enter or Space. Browser-wide shortcuts are not supported. |
 | `browser_click`, `browser_type`, `browser_scroll` | Click viewport coordinates, insert text at focus, or scroll. |
 | `browser_tab_open`, `browser_tab_list`, `browser_tab_select`, `browser_tab_close` | Manage up to four local tabs; select one before inspecting or interacting with it. |
 | `browser_navigate`, `browser_close` | Open another workspace HTML file in the active tab, or close Chromium. |

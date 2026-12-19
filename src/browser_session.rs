@@ -384,6 +384,47 @@ impl Browser {
         Ok(json!({"inserted":true}))
     }
 
+    pub(super) async fn press_key(&mut self, requested: &str) -> Result<Value> {
+        let (key, code, virtual_key, modifiers, text) = match requested {
+            "Tab" => ("Tab", "Tab", 9, 0, None),
+            "Shift+Tab" => ("Tab", "Tab", 9, 8, None),
+            "Enter" => ("Enter", "Enter", 13, 0, Some("\r")),
+            "Space" => (" ", "Space", 32, 0, Some(" ")),
+            "Escape" => ("Escape", "Escape", 27, 0, None),
+            "ArrowLeft" => ("ArrowLeft", "ArrowLeft", 37, 0, None),
+            "ArrowUp" => ("ArrowUp", "ArrowUp", 38, 0, None),
+            "ArrowRight" => ("ArrowRight", "ArrowRight", 39, 0, None),
+            "ArrowDown" => ("ArrowDown", "ArrowDown", 40, 0, None),
+            "Home" => ("Home", "Home", 36, 0, None),
+            "End" => ("End", "End", 35, 0, None),
+            "Backspace" => ("Backspace", "Backspace", 8, 0, None),
+            "Delete" => ("Delete", "Delete", 46, 0, None),
+            _ => return Err("unsupported browser key; use a key listed in the tool schema".into()),
+        };
+        let mut event = json!({
+            "type":if text.is_some() {"keyDown"} else {"rawKeyDown"},
+            "key":key,"code":code,"windowsVirtualKeyCode":virtual_key,"modifiers":modifiers,
+        });
+        if let Some(text) = text {
+            event["text"] = json!(text);
+            event["unmodifiedText"] = json!(text);
+        }
+        self.call("Input.dispatchKeyEvent", event, true).await?;
+        self.call(
+            "Input.dispatchKeyEvent",
+            json!({
+                "type":"keyUp","key":key,"code":code,
+                "windowsVirtualKeyCode":virtual_key,"modifiers":modifiers,
+            }),
+            true,
+        )
+        .await
+        .map_err(
+            |_| "key down was sent but release is unconfirmed; inspect the page before retrying",
+        )?;
+        Ok(json!({"pressed":true,"active_tab":self.active}))
+    }
+
     pub(super) async fn scroll(&mut self, delta_y: i64) -> Result<Value> {
         if delta_y == 0 || delta_y.unsigned_abs() > 2400 {
             return Err("scroll delta must be between -2400 and 2400 pixels and not zero".into());

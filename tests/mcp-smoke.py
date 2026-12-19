@@ -47,7 +47,7 @@ def session(binary, workspace, env, *, allow_exec=False, allow_browser=False, ar
             + (["artifact_read"] if artifact is not None else [])
             + (["guest_run"] if allow_exec else [])
             + (["browser_status", "browser_render", "browser_open", "browser_navigate",
-                "browser_inspect", "browser_screenshot", "browser_click", "browser_type",
+                "browser_inspect", "browser_screenshot", "browser_click", "browser_type", "browser_press_key",
                 "browser_scroll", "browser_close", "browser_tab_open", "browser_tab_list",
                 "browser_tab_select", "browser_tab_close"] if allow_browser else [])
         )
@@ -72,6 +72,8 @@ def session(binary, workspace, env, *, allow_exec=False, allow_browser=False, ar
             assert art["isError"], art
         for override in [{"workspace": "other"}, {"filename": "private.txt"}]:
             assert request("tools/call", {"name": "artifact_read", "arguments": override})["isError"]
+        if not allow_browser:
+            assert request("tools/call", {"name":"browser_press_key","arguments":{"key":"Tab"}})["isError"]
         if allow_browser:
             probe = request("tools/call", {"name": "browser_status"})
             assert not probe["isError"], probe
@@ -89,6 +91,7 @@ def session(binary, workspace, env, *, allow_exec=False, allow_browser=False, ar
                 return request("tools/call", {"name": "browser_" + name, "arguments": arguments})
 
             assert browser("inspect")["isError"]
+            assert browser("press_key", key="Tab")["isError"]
             assert browser("open", profile="test", file="https://example.invalid")["isError"]
             assert not browser("open", profile="test", file="report.html")["isError"]
             assert browser("open", profile="test", file="report.html")["isError"]
@@ -116,9 +119,15 @@ def session(binary, workspace, env, *, allow_exec=False, allow_browser=False, ar
             assert value("tab_open", file="next.html")["active_tab"] == 2
             assert value("inspect")["page"]["activeElement"] == "BODY"
             assert value("inspect")["page"]["url"].endswith("/next.html")
+            for wrong in ({"key":"Ctrl+L"}, {"key":123}, {}, {"key":"Tab","tab":1}):
+                assert browser("press_key", **wrong)["isError"]
+            assert value("press_key", key="Tab") == {"pressed":True,"active_tab":2}
+            assert value("inspect")["page"]["activeElement"] == "INPUT"
             assert value("tab_select", tab=1)["active_tab"] == 1
             assert value("inspect")["page"]["activeElement"] == "INPUT"
             assert value("inspect")["page"]["url"].endswith("/report.html")
+            assert value("press_key", key="Shift+Tab") == {"pressed":True,"active_tab":1}
+            assert value("inspect")["page"]["activeElement"] == "BODY"
             for expected in (3, 4):
                 assert value("tab_open", file="next.html")["active_tab"] == expected
             assert browser("tab_open", file="next.html")["isError"]

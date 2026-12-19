@@ -30,6 +30,7 @@ tabs = {}
 next_tab = 1
 closing = None
 active = None
+key_down = None
 browser_methods = ("Target.createTarget", "Target.attachToTarget", "Target.activateTarget",
                    "Target.closeTarget", "Target.getTargets", "Browser.close")
 while True:
@@ -92,6 +93,19 @@ while True:
         else:
             assert (params["x"], params["y"]) == (42, 70)
             tab["focused"] = params["type"] == "mouseReleased"
+    elif method == "Input.dispatchKeyEvent":
+        expected = ({"key": "Tab", "code": "Tab", "modifiers": 0,
+                     "windowsVirtualKeyCode": 9} if active == 2 else
+                    {"key": "Tab", "code": "Tab", "modifiers": 8,
+                     "windowsVirtualKeyCode": 9})
+        if key_down is None:
+            assert params == dict(expected, type="rawKeyDown")
+            key_down = active
+        else:
+            assert active == key_down
+            assert params == dict(expected, type="keyUp")
+            key_down = None
+            tab["focused"] = params["modifiers"] == 0
     elif method == "Input.insertText":
         assert tab["focused"] and params["text"] == "local fixture input"
         tab["entered"] = params["text"]
@@ -106,4 +120,5 @@ while True:
         sys.stdout.buffer.write(json.dumps(message).encode() + b"\0")
     sys.stdout.buffer.flush()
     if method == "Browser.close":
+        assert key_down is None
         sys.exit()

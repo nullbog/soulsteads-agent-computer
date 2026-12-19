@@ -49,13 +49,14 @@ struct BrowserState {
     exit_unconfirmed: bool,
 }
 
-const INTERACTIVE_TOOLS: [&str; 12] = [
+const INTERACTIVE_TOOLS: [&str; 13] = [
     "browser_open",
     "browser_navigate",
     "browser_inspect",
     "browser_screenshot",
     "browser_click",
     "browser_type",
+    "browser_press_key",
     "browser_scroll",
     "browser_close",
     "browser_tab_open",
@@ -120,6 +121,14 @@ fn interactive_tools() -> Vec<Value> {
             "Insert text into the currently focused element, without submitting.",
             json!({"text":{"type":"string"}}),
             &["text"],
+            false,
+        ),
+        browser_tool(
+            "browser_press_key",
+            "Press one supported key in the selected page. Enter or Space may activate a control. Use browser_type for ordinary text.",
+            json!({"key":{"type":"string","enum":["Tab","Shift+Tab","Enter","Space","Escape",
+                "ArrowLeft","ArrowUp","ArrowRight","ArrowDown","Home","End","Backspace","Delete"]}}),
+            &["key"],
             false,
         ),
         browser_tool(
@@ -313,6 +322,7 @@ async fn interactive(
         "browser_tab_select" | "browser_tab_close" => &["tab"],
         "browser_click" => &["x", "y"],
         "browser_type" => &["text"],
+        "browser_press_key" => &["key"],
         "browser_scroll" => &["delta_y"],
         _ => &[],
     };
@@ -376,6 +386,7 @@ async fn interactive(
         "browser_inspect" => browser.inspect().await?,
         "browser_click" => browser.click(unsigned("x")?, unsigned("y")?).await?,
         "browser_type" => browser.type_text(string("text")?).await?,
+        "browser_press_key" => browser.press_key(string("key")?).await?,
         "browser_scroll" => {
             browser
                 .scroll(

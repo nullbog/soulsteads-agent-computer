@@ -19,7 +19,8 @@ with tempfile.TemporaryDirectory() as folder:
     folder = Path(folder)
     html = folder / "fixture.html"
     html.write_text('<title>Agent Computer fixture</title><label for="q">Report filter</label>'
-                    '<input id="q" style="position:absolute;left:20px;top:48px;width:200px">')
+                    '<input id="q" style="position:absolute;left:20px;top:48px;width:200px">'
+                    '<button id="check" onclick="this.textContent=\'Activated\'">Check</button>')
     with subprocess.Popen(
         ["/bin/sh", "-c", 'exec "$@" 3<&0 4>&1 1>&2', "browser-smoke", binary,
          "--headless", "--no-first-run", "--remote-debugging-pipe",
@@ -74,6 +75,31 @@ with tempfile.TemporaryDirectory() as folder:
             "expression": "document.activeElement.value", "returnByValue": True,
         })["result"]["value"]
         assert value == "report-verified", value
+        def press(key, code, number, modifiers=0, text=None):
+            params = {"key": key, "code": code, "windowsVirtualKeyCode": number,
+                      "modifiers": modifiers}
+            down = dict(params, type="keyDown" if text is not None else "rawKeyDown")
+            if text is not None:
+                down.update(text=text, unmodifiedText=text)
+            call("Input.dispatchKeyEvent", down)
+            call("Input.dispatchKeyEvent", dict(params, type="keyUp"))
+
+        def evaluate(expression):
+            return call("Runtime.evaluate", {
+                "expression": expression, "returnByValue": True,
+            })["result"]["value"]
+
+        press("Tab", "Tab", 9)
+        assert evaluate("document.activeElement.id") == "check"
+        press("Enter", "Enter", 13, text="\r")
+        assert evaluate("document.querySelector('#check').textContent") == "Activated"
+        press("Tab", "Tab", 9, modifiers=8)
+        assert evaluate("document.activeElement.id") == "q"
+        press("End", "End", 35)
+        press(" ", "Space", 32, text=" ")
+        assert evaluate("document.activeElement.value") == "report-verified "
+        press("Backspace", "Backspace", 8)
+        assert evaluate("document.activeElement.value") == "report-verified"
         call("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": 100, "y": 100,
                                          "deltaX": 0, "deltaY": 100})
         image = base64.b64decode(call("Page.captureScreenshot", {"format": "png",
@@ -119,4 +145,4 @@ with tempfile.TemporaryDirectory() as folder:
             if str(err) != "Chromium closed while handling Browser.close":
                 raise
         assert child.wait(timeout=5) == 0
-print("Real Chromium verified: navigation, accessibility tree, click, typing, scroll, 1024x768 PNG, two isolated managed pages, tab close, and browser close.")
+print("Real Chromium verified: navigation, accessibility tree, click, typing, keyboard focus and activation, scroll, 1024x768 PNG, two isolated managed pages, tab close, and browser close.")
