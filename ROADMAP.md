@@ -53,6 +53,20 @@ Agent Computer must work with its own CLI and a generic MCP client without any o
 - [ ] Qualify backup and restore without starting jobs, version upgrades, storage limits, safe shutdown, and explicit deletion. Report the last successful operation and artifact IDs without recording secrets or full guest contents by default.
 - [ ] Document deployment boundaries and introduce any optional network access by explicit policy. No managed multi-tenant cloud, public API listener, remote operating-system support, or replacement for Harness in the first release.
 
+## Next capabilities after the offline workflow
+
+Prioritize three things an agent cannot reliably do today:
+
+1. **Finish unattended work.** Add durable job status and cancellation, reconnect without resending a job, and explicit file import/export with checksums. Keep actions and artifacts scoped to the assigned workspace.
+2. **Work in a browser without losing state.** Add multiple tabs, saved screenshots as artifacts, operator-approved site access, and a private viewer with explicit take over/hand back. Continue to offer a fully offline workspace.
+3. **Use a credential without receiving it.** Add an optional host-side credential broker after the operator permission and private handoff flow are ready. Agent Computer stays usable without Bitwarden or another Soulsteads product.
+
+### Bitwarden integration
+
+- **Service credentials:** Use [Bitwarden Secrets Manager](https://bitwarden.com/help/secrets-manager-overview/) from the host through its supported interface. Use a dedicated read-only machine account scoped to the needed secrets, not a shared personal vault session. An operator maps a name to a secret and to one approved operation and destination. The broker performs that operation and returns only the permitted result. Do not pass raw values or vault tokens to guest commands, agent prompts, MCP results, browser pages, or logs. Do not build a generic proxy or a tool that lists secrets.
+- **Website logins:** Start with operator takeover and the [Bitwarden browser extension](https://bitwarden.com/help/auto-fill-browser/) in an operator-controlled, isolated profile. Confirm the exact login page and pause agent input, screenshots, and inspection until the operator explicitly hands back control. Do not expose passwords, vault access, cookies, or session files as agent tools. A handed-back signed-in tab still gives the agent access as that account; use an appropriately scoped account only when browser isolation and access policy are proven. Do not share that profile with arbitrary guest commands.
+- **First acceptance test:** Use a fake vault and a local service with a synthetic token. One explicitly authorized read-only operation succeeds; a different operation, destination, workspace, expired/revoked grant, and a destination redirect must fail. Verify the secret is absent from agent-visible responses and logs even if the service reflects it. Do not run a live vault test until the operator supplies an isolated, disposable account through a private setup flow.
+
 ## Evaluate a microVM backend after the baseline
 
 Keep rootless containers as the first backend. A [Firecracker microVM](https://github.com/firecracker-microvm/firecracker/blob/main/docs/design.md) is an option when workloads need a separate guest kernel, for example when operators cannot trust the workloads to share a host kernel. It is not required for persistence or desktop access. Any future microVM backend must keep the same agent-facing tools and behavior.
