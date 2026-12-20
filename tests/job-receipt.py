@@ -12,8 +12,9 @@ binary = Path(sys.argv[1]).resolve()
 
 with tempfile.TemporaryDirectory() as folder:
     root = Path(folder).resolve()
-    receipts = root / "receipts"
-    receipts.mkdir(mode=0o700)
+    # First use can start under a newly created directory chain.
+    receipts = root / "fresh" / "nested" / "receipts"
+    receipts.mkdir(mode=0o700, parents=True)
     trace = root / "dispatches"
     command = root / "podman"
     command.write_text("#!" + sys.executable + "\n" + """

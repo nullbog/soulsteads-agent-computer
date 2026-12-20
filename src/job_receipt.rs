@@ -7,7 +7,6 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 pub(super) struct Receipt {
-    root: PathBuf,
     slot: PathBuf,
 }
 
@@ -17,6 +16,18 @@ fn private_directory(meta: &Metadata) -> bool {
 
 fn sync_directory(path: &Path) -> std::io::Result<()> {
     File::open(path)?.sync_all()
+}
+
+// An existing receipt directory may itself have just been created. Flush the
+// slot and every directory entry that makes it reachable before dispatching.
+fn persist_reservation(
+    slot: &Path,
+    mut sync: impl FnMut(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    for directory in slot.ancestors() {
+        sync(directory)?;
+    }
+    Ok(())
 }
 
 impl Receipt {
@@ -44,7 +55,7 @@ impl Receipt {
             .map_err(|e| format!("open receipt directory: {e}"))?;
         let runtime = workspace.runtime.name().to_ascii_lowercase();
         let slot = root.join(format!("v1.{runtime}.{}.{id}", workspace.id));
-        Ok(Self { root, slot })
+        Ok(Self { slot })
     }
 
     fn slot_exists(&self) -> Result<bool> {
@@ -75,7 +86,7 @@ impl Receipt {
             Err(e) => return Err(format!("reserve job before dispatch: {e}")),
         }
         // Leave the reservation in place on any error, including a failed sync.
-        sync_directory(&self.root)
+        persist_reservation(&self.slot, sync_directory)
             .map_err(|e| format!("persist job reservation; not dispatched: {e}"))
     }
 
@@ -116,5 +127,46 @@ impl Receipt {
                 Err("cannot read a valid exit receipt; do not repeat the job automatically".into())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reservation_syncs_the_slot_and_every_link_up_to_root() {
+        let mut seen = Vec::new();
+        persist_reservation(Path::new("/one/two/receipts/slot"), |path| {
+            seen.push(path.to_path_buf());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            seen,
+            [
+                "/one/two/receipts/slot",
+                "/one/two/receipts",
+                "/one/two",
+                "/one",
+                "/"
+            ]
+            .map(PathBuf::from)
+        );
+    }
+
+    #[test]
+    fn reservation_propagates_an_ancestor_sync_failure() {
+        let mut seen = Vec::new();
+        let err = persist_reservation(Path::new("/one/two/receipts/slot"), |path| {
+            seen.push(path.to_path_buf());
+            if path == Path::new("/one/two") {
+                return Err(std::io::Error::other("directory sync failed"));
+            }
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(err.to_string(), "directory sync failed");
+        assert_eq!(seen.last().unwrap(), Path::new("/one/two"));
     }
 }
