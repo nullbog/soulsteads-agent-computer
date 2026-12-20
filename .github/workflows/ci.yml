@@ -17,6 +17,7 @@ jobs:
       - run: cargo +1.88.0 fmt --check
       - run: cargo +1.88.0 clippy --locked --all-targets -- -D warnings
       - run: cargo +1.88.0 test --locked
+      - run: node --test tests/browser-viewer.test.mjs
       - run: bash tests/install-offline.sh
       - run: cargo +1.88.0 build --locked
       - run: AC_REQUIRE_WEB_SMOKE=1 timeout 60s python3 tests/mcp-smoke.py target/debug/agent-computer
