@@ -32,7 +32,7 @@ mod linux {
     use serde_json::{Value, json};
     use std::{
         fs::{self, OpenOptions},
-        io::{self, IsTerminal, Write},
+        io::{self, IsTerminal, Read, Write},
         net::Shutdown,
         os::unix::{
             fs::{FileTypeExt, MetadataExt},
@@ -326,6 +326,24 @@ mod linux {
         Ok(socket)
     }
 
+    // Keep interactive data moving while the sender is still open. On Linux,
+    // io::copy can use splice on the stdio pipes, which can block a pipe reader
+    // while waiting for another socket write.
+    fn relay_bytes(mut reader: impl Read, mut writer: impl Write) -> io::Result<()> {
+        let mut buffer = [0; 8192];
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) => return Ok(()),
+                Ok(count) => {
+                    writer.write_all(&buffer[..count])?;
+                    writer.flush()?;
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
     fn relay_browser(bundle: Bundle, uid: u32) -> Result<()> {
         if io::stdin().is_terminal() || io::stdout().is_terminal() {
             return Err("browser-mcp is for a stdio MCP client, not a terminal".into());
@@ -336,19 +354,19 @@ mod linux {
         if !m.file_type().is_socket() || m.uid() != uid {
             return Err("refusing a foreign or non-socket browser path".into());
         }
-        let mut inbound = UnixStream::connect(&socket)
+        let inbound = UnixStream::connect(&socket)
             .map_err(|e| format!("cannot connect to the VM browser port: {e}"))?;
-        let mut outbound = inbound.try_clone().map_err(|e| e.to_string())?;
+        let outbound = inbound.try_clone().map_err(|e| e.to_string())?;
         outbound
             .set_write_timeout(Some(Duration::from_secs(8)))
             .map_err(|e| e.to_string())?;
         // One opaque MCP connection; no raw CDP, host command dispatch, or
         // automatic reconnect. EOF tears down both directions.
         thread::spawn(move || {
-            let _ = io::copy(&mut io::stdin().lock(), &mut outbound);
+            let _ = relay_bytes(io::stdin().lock(), &outbound);
             let _ = outbound.shutdown(Shutdown::Both);
         });
-        io::copy(&mut inbound, &mut io::stdout().lock())
+        relay_bytes(inbound, io::stdout().lock())
             .map_err(|e| format!("VM browser transport closed: {e}"))?;
         Ok(())
     }

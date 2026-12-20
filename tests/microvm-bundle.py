@@ -14,49 +14,66 @@ binary = Path(sys.argv[1]).resolve()
 def run(*args):
     return subprocess.run([binary, "microvm", *args], text=True, capture_output=True, timeout=12)
 
+def read_exact_stdout(pipe, length):
+    deadline = time.monotonic() + 5
+    response = bytearray()
+    with selectors.DefaultSelector() as ready:
+        ready.register(pipe, selectors.EVENT_READ)
+        while len(response) < length:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not ready.select(remaining):
+                raise TimeoutError("no complete response on relay stdout")
+            try:
+                chunk = os.read(pipe.fileno(), length - len(response))
+            except BlockingIOError:
+                continue
+            if not chunk:
+                raise EOFError("relay stdout closed before the response arrived")
+            response.extend(chunk)
+    return bytes(response)
+
+
 def check_relay(server, bundle):
     print("Relay fixture: start child", flush=True)
     stage = "accept the relay socket"
-    request = b'{"id":1}\n'
-    expected_reply = b'{"id":1,"result":{}}\n'
     with tempfile.TemporaryFile() as diagnostic:
         relay = subprocess.Popen(
             [binary, "microvm", "browser-mcp", bundle],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=diagnostic,
         )
         try:
+            os.set_blocking(relay.stdout.fileno(), False)
             connection, _ = server.accept()
             with connection:
                 connection.settimeout(5)
-                stage = "forward the MCP request from stdin"
-                print(f"Relay fixture: {stage}", flush=True)
-                relay.stdin.write(request)
-                relay.stdin.flush()
                 with connection.makefile("rb") as received:
-                    assert received.readline(len(request) + 1) == request
-                    stage = "forward the MCP response to stdout"
-                    print(f"Relay fixture: {stage}", flush=True)
-                    connection.sendall(expected_reply)
-                    deadline = time.monotonic() + 5
-                    response = bytearray()
-                    with selectors.DefaultSelector() as ready:
-                        ready.register(relay.stdout, selectors.EVENT_READ)
-                        while not response.endswith(b"\n") and len(response) <= len(expected_reply):
-                            remaining = deadline - time.monotonic()
-                            if remaining <= 0 or not ready.select(remaining):
-                                raise TimeoutError("no complete response on relay stdout")
-                            chunk = os.read(relay.stdout.fileno(), len(expected_reply) + 1 - len(response))
-                            if not chunk:
-                                break
-                            response.extend(chunk)
-                    assert response == expected_reply, f"unexpected response: {response!r}"
+                    for request_id in (1, 2):
+                        request = f'{{"id":{request_id}}}\n'.encode()
+                        answer = f'{{"id":{request_id},"result":{{}}}}\n'.encode()
+                        stage = f"forward request {request_id} from stdin"
+                        print(f"Relay fixture: {stage}", flush=True)
+                        relay.stdin.write(request)
+                        relay.stdin.flush()
+                        assert received.readline(len(request) + 1) == request
+                        stage = f"forward response {request_id} to stdout"
+                        print(f"Relay fixture: {stage}", flush=True)
+                        if request_id == 2:
+                            part = answer[:4]
+                            stage = "forward a partial second response without waiting for a newline"
+                            print(f"Relay fixture: {stage}", flush=True)
+                            connection.sendall(part)
+                            assert read_exact_stdout(relay.stdout, len(part)) == part
+                            answer = answer[len(part):]
+                            stage = "forward the remainder of the second response"
+                        connection.sendall(answer)
+                        assert read_exact_stdout(relay.stdout, len(answer)) == answer
                     stage = "observe socket EOF after stdin closes"
                     print(f"Relay fixture: {stage}", flush=True)
                     relay.stdin.close()
                     assert received.read(1) == b""
                     stage = "wait for a clean child exit"
                     assert relay.wait(timeout=5) == 0
-        except (OSError, AssertionError, subprocess.TimeoutExpired) as error:
+        except (OSError, EOFError, AssertionError, subprocess.TimeoutExpired) as error:
             diagnostic.seek(0)
             stderr = diagnostic.read(4096).decode(errors="replace").strip()
             raise AssertionError(f"Relay fixture failed while trying to {stage}: {error}; stderr: {stderr or '(empty)'}") from error
@@ -66,7 +83,7 @@ def check_relay(server, bundle):
                 relay.wait(timeout=2)
             relay.stdin.close()
             relay.stdout.close()
-    print("Unix socket relay request, response and EOF passed.", flush=True)
+    print("Unix socket relay repeated request, split response and EOF passed.", flush=True)
 
 
 print("Checking microVM CLI and bundle gates.", flush=True)
