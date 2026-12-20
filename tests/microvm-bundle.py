@@ -1,0 +1,58 @@
+"""Exercise the installed CLI's operator-only validation without requiring KVM."""
+import os
+from pathlib import Path
+import platform
+import subprocess
+import sys
+import tempfile
+
+binary = Path(sys.argv[1]).resolve()
+def run(*args):
+    return subprocess.run([binary, "microvm", *args], text=True, capture_output=True, timeout=12)
+
+assert run("--help").returncode == 0
+if platform.system() != "Linux" or platform.machine() not in {"x86_64", "AMD64"}:
+    assert "x86_64 Linux" in run("doctor").stderr
+    sys.exit(0)
+
+with tempfile.TemporaryDirectory() as folder:
+    root = Path(folder).resolve()
+    bundle = root / "example,workspace"
+    bundle.mkdir(mode=0o700)
+    def write(name, data):
+        file = bundle / name
+        file.write_bytes(data)
+        file.chmod(0o600)
+        return file
+    kernel = write("kernel", b"synthetic kernel marker")
+    disk = write("root.raw", b"\0" * 4096)
+    result = run("check", bundle)
+    assert result.returncode == 0 and "guest boot and KVM have not been checked" in result.stdout, result
+    result = run("run", bundle)
+    assert result.returncode != 0 and "operator terminal" in result.stderr, result
+    alias = root / "alias"
+    alias.symlink_to(bundle)
+    assert "physical bundle path" in run("check", alias).stderr
+    alias.unlink()
+    other = root / "extra"
+    os.link(disk, other)
+    assert "one link" in run("check", bundle).stderr
+    other.unlink()
+    disk.chmod(0o644)
+    assert "private" in run("check", bundle).stderr
+    disk.chmod(0o600)
+    disk.write_bytes(b"\0" * 4097)
+    assert "512-byte sectors" in run("check", bundle).stderr
+    disk.write_bytes(b"\0" * 4096)
+    kernel.rename(other)
+    kernel.symlink_to(other)
+    assert "regular file" in run("check", bundle).stderr
+    kernel.unlink()
+    other.rename(kernel)
+    (bundle / "initrd").symlink_to(root / "absent")
+    assert "regular file" in run("check", bundle).stderr
+    assert run("mcp", bundle).returncode != 0
+if not Path("/dev/kvm").exists():
+    result = run("doctor")
+    assert result.returncode != 0 and "/dev/kvm" in result.stderr, result
+print("KVM bundle validation, terminal gate and missing-device refusal passed.")

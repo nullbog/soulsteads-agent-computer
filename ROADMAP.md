@@ -70,11 +70,19 @@ These are two separate, optional features. Neither is required to run an offline
 - **First acceptance test:** Use a fake vault and a local service with a synthetic token. One approved read-only operation succeeds; changed operation, destination, workspace, expiry, and redirects fail. Revoking the broker grant must prevent a new dispatch immediately, even if the provider session is still valid. Return only the expected typed result, not the upstream body, and verify a reflected token never reaches agent-visible output or logs.
 - **Adapter acceptance:** Test with a disposable machine account only after the synthetic test passes. Test broker revocation and provider revocation separately, with provider authentication state caching disabled. [Bitwarden documents that cached CLI state can continue working after token revocation](https://bitwarden.com/help/secrets-manager-cli/#config-state). No personal vault or live credentials are needed for the initial tests.
 
-## Evaluate a microVM backend after the baseline
+## Qualify the opt-in microVM backend
 
-Keep rootless containers as the first backend. A [Firecracker microVM](https://github.com/firecracker-microvm/firecracker/blob/main/docs/design.md) is an option when workloads need a separate guest kernel, for example when operators cannot trust the workloads to share a host kernel. It is not required for persistence or desktop access. Any future microVM backend must keep the same agent-facing tools and behavior.
+Rootless containers remain the default. The first KVM slice starts a trusted
+Linux x86-64 guest from a private bundle with a persistent raw disk,
+foreground serial console, and no network or shared host directories. See
+[the microVM guide](docs/microvm.md).
 
-Benchmark the same report workload before adding another backend: cold time to ready, idle memory per agent, report completion, persistent artifact recovery after restart, and the effort required to offer usable desktop viewing and takeover. Compare representative concurrency as well as a single workspace. Do not add a second backend based on startup time alone or claim that these tests qualify hostile multi-tenant use.
+Before advertising microVM support for unattended agent tasks, qualify two
+actual KVM guests on a disposable host, verify disk persistence across clean
+shutdown, and add workspace-bound guest transport. It should eventually support
+the same scoped status, command, artifact and browser interfaces without
+bringing VM lifecycle controls into agent tools. macOS virtualization is
+separate from Linux KVM.
 
 ## Demo that defines done
 

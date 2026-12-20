@@ -34,6 +34,14 @@ See the [roadmap](ROADMAP.md) for what to build first and how to tell when it wo
 
 Use [rootless Docker Engine](https://docs.docker.com/engine/security/rootless/tips/) on Linux with systemd and cgroup v2. Agent Computer uses the current user's local Docker socket at `/run/user/<uid>/docker.sock`, never a rootful or remote context. Preload the same digest-pinned image with your rootless Docker client. Use `agent-computer --runtime docker doctor`, then put `--runtime docker` before every subcommand, including `mcp`. Docker and Podman have separate workspace storage. Docker also requires `/bin/chown` in the guest image to initialize writable volume ownership. Neither daemon is installed by the CLI.
 
+## Try a KVM microVM
+
+On Linux x86-64, try the optional [KVM microVM preview](docs/microvm.md) with an
+operator-prepared guest bundle. It boots a separate Linux kernel using QEMU,
+keeps the private disk across runs, and has no guest network or host directory
+mounts. Docker and Podman remain unchanged. Container MCP, browser, and artifact
+tools do not control this preview.
+
 ## Use it from an MCP client
 
 Configure a local stdio server by setting its command to the path to `agent-computer` and its arguments to `["mcp", "example"]`. This exposes only workspace status. When you want the agent to run commands, opt in with `["mcp", "example", "--allow-exec"]`. It cannot choose another workspace or provision one through MCP. Start the workspace with the operator CLI before assigning work.

@@ -3,6 +3,7 @@ mod browser;
 mod browser_session;
 mod job_receipt;
 mod mcp;
+mod microvm;
 mod runtime;
 
 use runtime::Runtime;
@@ -16,9 +17,12 @@ use std::time::{Duration, Instant};
 
 const OWNER: &str = "io.soulsteads.agent-computer.workspace";
 const IMAGE: &str = "io.soulsteads.agent-computer.image";
-const HELP: &str = "Agent Computer (Linux rootless container preview)
+const HELP: &str = "Agent Computer (Linux developer preview)
 Usage (prefix a command with --runtime docker to use rootless Docker):
   agent-computer doctor
+  agent-computer microvm doctor
+  agent-computer microvm check <bundle>
+  agent-computer microvm run <bundle>
   agent-computer init <workspace> <registry/image@sha256:digest>
   agent-computer start <workspace>
   agent-computer status <workspace>
@@ -356,6 +360,9 @@ fn print_guest(result: GuestResult) -> Result<u8> {
 
 fn run(args: &[String]) -> Result<u8> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
+    if let ["microvm", rest @ ..] = args.as_slice() {
+        return microvm::run(rest);
+    }
     let (runtime, args) = match args.as_slice() {
         ["--runtime", runtime, rest @ ..] => (Runtime::parse(runtime)?, rest),
         rest => (Runtime::Podman, rest),

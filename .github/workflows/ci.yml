@@ -22,6 +22,18 @@ jobs:
       - run: timeout 45s python3 tests/mcp-smoke.py target/debug/agent-computer
       - run: timeout 30s python3 tests/docker-test-double.py target/debug/agent-computer
       - run: timeout 30s python3 tests/job-receipt.py target/debug/agent-computer
+      - run: timeout 30s python3 tests/microvm-bundle.py target/debug/agent-computer
+      - name: Verify KVM when available to the runner user
+        run: |
+          if [ "$(uname -m)" != x86_64 ] || [ ! -c /dev/kvm ] || [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+            echo 'Skipping native KVM probe: x86-64 /dev/kvm is not accessible to the runner user.'
+            exit 0
+          fi
+          if [ ! -x /usr/bin/qemu-system-x86_64 ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends qemu-system-x86
+          fi
+          target/debug/agent-computer microvm doctor
 
   rootless-lifecycle:
     runs-on: ubuntu-24.04
