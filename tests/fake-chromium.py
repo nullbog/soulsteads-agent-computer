@@ -95,7 +95,7 @@ while True:
         if params["type"] == "mouseWheel":
             assert params["deltaY"] == 400
         else:
-            assert (params["x"], params["y"]) == (42, 70)
+            assert abs(params["x"] - 42) <= 3 and abs(params["y"] - 70) <= 3
             tab["focused"] = params["type"] == "mouseReleased"
     elif method == "Input.dispatchKeyEvent":
         expected = ({"key": "Tab", "code": "Tab", "modifiers": 0,

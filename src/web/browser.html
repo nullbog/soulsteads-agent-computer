@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Browser · Soulsteads Agent Computer</title>
+  <link rel="stylesheet" href="/viewer.css">
+  <script defer src="/viewer.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <div><p class="brand">SOULSTEADS / AGENT COMPUTER</p><h1>Browser</h1></div>
+    <span id="mode">Disconnected</span>
+  </header>
+  <p id="help">Watch the agent’s Chromium session or take over the active page.</p>
+  <form id="connect">
+    <label for="secret">Viewer access key</label>
+    <input id="secret" type="password" required maxlength="64" autocomplete="off" spellcheck="false">
+    <button type="submit">Connect</button>
+  </form>
+  <section id="viewer" hidden aria-label="Workspace browser">
+    <div class="toolbar">
+      <button id="take" type="button" disabled>Take control</button>
+      <button id="return" type="button" disabled>Return to agent</button>
+    </div>
+    <div id="stage">
+      <p id="empty">Waiting for the agent to open a page…</p>
+      <img id="screen" alt="Live view of the active Chromium tab" draggable="false" tabindex="0" hidden>
+    </div>
+    <form id="input" hidden>
+      <label for="typed">Text to type into the page</label>
+      <input id="typed" maxlength="4096" autocomplete="off">
+      <button type="submit">Type</button>
+      <div class="keys">
+        <button type="button" data-key="Tab">Tab</button>
+        <button type="button" data-key="Enter">Enter</button>
+        <button type="button" data-scroll="-550">Scroll up</button>
+        <button type="button" data-scroll="550">Scroll down</button>
+      </div>
+    </form>
+  </section>
+  <p id="status" role="status" aria-live="polite"></p>
+</main>
+</body>
+</html>

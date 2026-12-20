@@ -1,6 +1,8 @@
 mod artifact;
 mod browser;
 mod browser_session;
+#[cfg(target_os = "linux")]
+mod browser_web;
 mod job_receipt;
 mod mcp;
 mod microvm;
@@ -31,7 +33,7 @@ Usage (prefix a command with --runtime docker to use rootless Docker):
   agent-computer exec <workspace> -- <command> [args...]
   agent-computer job run <receipt-dir> <workspace> <job-id> -- <command> [args...]
   agent-computer job status <receipt-dir> <workspace> <job-id>
-  agent-computer mcp <workspace> [--allow-exec] [--allow-browser] [--read-artifact <filename>] [--read-job <receipt-dir> <job-id>]
+  agent-computer mcp <workspace> [--allow-exec] [--allow-browser] [--browser-web <new-key-file>] [--read-artifact <filename>] [--read-job <receipt-dir> <job-id>]
   agent-computer artifact read <workspace> <filename>
   agent-computer artifact export <workspace> <filename> > local-file
   agent-computer artifact import <workspace> <filename> [--binary] < local-file
@@ -393,6 +395,7 @@ fn run(args: &[String]) -> Result<u8> {
         ["mcp", id, flags @ ..] => {
             let mut allow_exec = false;
             let mut allow_browser = false;
+            let mut browser_web = None;
             let mut artifact = None;
             let mut read_job = None;
             let mut flags = flags.iter().copied();
@@ -400,6 +403,13 @@ fn run(args: &[String]) -> Result<u8> {
                 match flag {
                     "--allow-exec" if !allow_exec => allow_exec = true,
                     "--allow-browser" if !allow_browser => allow_browser = true,
+                    "--browser-web" if browser_web.is_none() => {
+                        browser_web = Some(
+                            flags
+                                .next()
+                                .ok_or("--browser-web needs a new key-file path")?,
+                        );
+                    }
                     "--read-artifact" if artifact.is_none() => {
                         let name = flags.next().ok_or("--read-artifact needs a filename")?;
                         artifact::validate_name(name)?;
@@ -417,12 +427,32 @@ fn run(args: &[String]) -> Result<u8> {
                     _ => return Err("invalid or repeated MCP option; see --help".into()),
                 }
             }
+            if browser_web.is_some()
+                && (!cfg!(target_os = "linux")
+                    || runtime != Runtime::Podman
+                    || !allow_browser
+                    || allow_exec
+                    || artifact.is_some()
+                    || read_job.is_some())
+            {
+                return Err(
+                    "--browser-web requires Linux Podman and --allow-browser, without other grants"
+                        .into(),
+                );
+            }
             let workspace = Workspace::new(id, runtime)?;
             let receipt = read_job
                 .map(|(dir, job)| job_receipt::Receipt::new(dir, &workspace, job))
                 .transpose()?;
             runtime.doctor()?;
-            mcp::serve(&workspace, allow_exec, allow_browser, artifact, receipt)?;
+            mcp::serve(
+                &workspace,
+                allow_exec,
+                allow_browser,
+                artifact,
+                receipt,
+                browser_web,
+            )?;
         }
         ["artifact", "import", id, name] | ["artifact", "import", id, name, "--binary"] => {
             artifact::validate_name(name)?;

@@ -49,7 +49,7 @@ Configure a local stdio server by setting its command to the path to `agent-comp
 
 The adapter uses the [official Rust MCP SDK](https://github.com/modelcontextprotocol/rust-sdk) (`rmcp` 3.16.0). It supports current date-versioned [MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28) discovery and the older initialize-based protocol used by existing clients.
 
-The adapter has no network listener. It is intended for a trusted local operator, not remote or mutually untrusted tenants. A timeout or disconnect can leave partial guest effects; inspect the workspace before retrying.
+By default the adapter has no network listener. It is intended for a trusted local operator, not remote or mutually untrusted tenants. A timeout or disconnect can leave partial guest effects; inspect the workspace before retrying.
 
 ## Check a job after a disconnect
 
@@ -93,4 +93,28 @@ For interactive control, pass `--allow-browser` after the workspace name in the 
 | `browser_tab_open`, `browser_tab_list`, `browser_tab_select`, `browser_tab_close` | Manage up to four local tabs; select one before inspecting or interacting with it. |
 | `browser_navigate`, `browser_close` | Open another workspace HTML file in the active tab, or close Chromium. |
 
-Live tabs and their numeric IDs are scoped to one MCP connection. Its browser profile stays on the workspace volume. Controls use a private DevTools pipe with no listening port, no host browser profile, and no disabled Chromium sandbox. This is an offline local-file preview; public web browsing and desktop takeover are not included.
+Live tabs and their numeric IDs are scoped to one MCP connection. Its browser profile stays on the workspace volume. Controls use a private DevTools pipe with no listening port, no host browser profile, and no disabled Chromium sandbox. This is an offline local-file preview; public internet browsing is not included.
+
+### Watch or take over from your browser
+
+On Linux with rootless Podman, add `--browser-web` to the same MCP command
+that runs the agent’s Chromium session:
+
+```bash
+agent-computer mcp example --allow-browser --browser-web /path/to/private-dir/browser.key
+```
+
+Use a new key-file path in a private **host** directory outside the workspace.
+Open the loopback URL printed in the MCP server’s stderr and paste the key
+from that file. The viewer shows the active page while the agent works.
+**Take control** pauses the agent’s browser tools, including screenshots and
+inspection. **Return to agent** hands back the same tab. Closing the viewer
+or disconnecting never silently gives the agent control.
+
+This preview mirrors the active page, not all of Chromium’s desktop chrome.
+It uses periodic screenshots, supports clicks, text and basic keys, and has
+no public listener or shared clipboard. It requires a browser-only MCP
+session: don’t give the agent another way to access the same workspace or
+profile during handoff. The viewer ends when that MCP session ends; use a
+fresh key-file path for the next launch. Docker and KVM viewer support are
+not included in this first slice.

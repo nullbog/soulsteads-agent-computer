@@ -61,8 +61,11 @@ impl AgentComputer {
 }
 
 #[derive(Default)]
-struct BrowserState {
-    live: Option<Browser>,
+pub(super) struct BrowserState {
+    pub(super) live: Option<Browser>,
+    pub(super) manual_epoch: Option<u64>,
+    #[cfg(target_os = "linux")]
+    pub(super) epoch: u64,
     exit_unconfirmed: bool,
 }
 
@@ -349,6 +352,9 @@ async fn interactive(
     name: &str,
     args: &Value,
 ) -> Result<CallToolResponse> {
+    if state.manual_epoch.is_some() {
+        return Err("browser is controlled by the operator; wait for explicit handback".into());
+    }
     let object = args
         .as_object()
         .ok_or("browser arguments must be an object")?;
@@ -523,7 +529,7 @@ impl ServerHandler for AgentComputer {
                     "a browser operation is already in progress".into(),
                 )));
             };
-            if state.live.is_some() || state.exit_unconfirmed {
+            if state.manual_epoch.is_some() || state.live.is_some() || state.exit_unconfirmed {
                 return Ok(tool_result(Err(
                     "close the interactive browser before a one-shot render".into(),
                 )));
@@ -579,28 +585,42 @@ pub(super) fn serve(
     allow_browser: bool,
     artifact: Option<String>,
     receipt: Option<Receipt>,
+    browser_web: Option<&str>,
 ) -> Result<()> {
     workspace.both_owned()?;
-    serve_stdio(AgentComputer::new(
-        workspace.clone(),
-        allow_exec,
-        allow_browser,
-        artifact,
-        receipt,
-    ))
+    serve_stdio(
+        AgentComputer::new(
+            workspace.clone(),
+            allow_exec,
+            allow_browser,
+            artifact,
+            receipt,
+        ),
+        browser_web,
+    )
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub(super) fn serve_guest_browser() -> Result<()> {
-    serve_stdio(AgentComputer::guest_browser())
+    serve_stdio(AgentComputer::guest_browser(), None)
 }
 
-fn serve_stdio(server: AgentComputer) -> Result<()> {
+fn serve_stdio(server: AgentComputer, browser_web: Option<&str>) -> Result<()> {
+    #[cfg(not(target_os = "linux"))]
+    let _ = browser_web;
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?;
     rt.block_on(async move {
+        #[cfg(target_os = "linux")]
+        let _viewer = match browser_web {
+            Some(path) => Some(
+                crate::browser_web::start(path, server.browser.clone(), server.job_slot.clone())
+                    .await?,
+            ),
+            None => None,
+        };
         let (input, output) = stdio();
         let transport = AsyncRwTransport::<RoleServer, _, _>::new(input, output)
             .with_max_line_length(MAX_REQUEST);
@@ -610,6 +630,8 @@ fn serve_stdio(server: AgentComputer) -> Result<()> {
             .await
             .map_err(|e| e.to_string())?;
         let result = service.waiting().await.map_err(|e| e.to_string());
+        #[cfg(target_os = "linux")]
+        drop(_viewer);
         if let Some(browser) = server.browser.lock().await.live.take() {
             if let Err(error) = browser.close().await {
                 eprintln!("agent-computer: {error}");

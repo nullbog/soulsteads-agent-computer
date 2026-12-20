@@ -5,18 +5,32 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import http.client
+import re
+import socket
+import stat
 import sys
 import tempfile
 
 
-def session(binary, workspace, env, *, allow_exec=False, allow_browser=False, artifact=None, expected=None, verify=None):
+def session(binary, workspace, env, *, allow_exec=False, allow_browser=False, artifact=None, expected=None, verify=None, viewer_key=None):
     args = [binary, "--runtime", runtime, "mcp", workspace] + (["--allow-exec"] if allow_exec else []) + (["--allow-browser"] if allow_browser else [])
     if artifact is not None:
         args += ["--read-artifact", artifact]
+    if viewer_key is not None:
+        args += ["--browser-web", str(viewer_key)]
     with subprocess.Popen(
         args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, text=True,
     ) as child:
+        if viewer_key is not None:
+            line = child.stderr.readline()
+            match = re.fullmatch(r"Agent Computer Browser: http://127\.0\.0\.1:(\d+)/ .*", line.rstrip())
+            assert match, line
+            port = int(match[1])
+            key = viewer_key.read_text().strip()
+            assert re.fullmatch(r"[0-9a-f]{64}", key)
+            assert stat.S_IMODE(viewer_key.stat().st_mode) == 0o600
         counter = 0
 
         def request(method, params=None, notify=False):
@@ -94,6 +108,8 @@ def session(binary, workspace, env, *, allow_exec=False, allow_browser=False, ar
             assert browser("press_key", key="Tab")["isError"]
             assert browser("open", profile="test", file="https://example.invalid")["isError"]
             assert not browser("open", profile="test", file="report.html")["isError"]
+            if viewer_key is not None:
+                verify_viewer(port, key, browser)
             assert browser("open", profile="test", file="report.html")["isError"]
             view = json.loads(browser("inspect")["content"][0]["text"])
             assert view["page"]["activeElement"] == "BODY"
@@ -147,6 +163,99 @@ def session(binary, workspace, env, *, allow_exec=False, allow_browser=False, ar
             verify(request)
         child.stdin.close()
         assert child.wait(timeout=5) == 0, child.stderr.read()
+
+
+
+def verify_viewer(port, key, browser):
+    origin = f"http://127.0.0.1:{port}"
+
+    def send(op=None, *, expected=200, headers=None, **params):
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        request_headers = ({"Origin": origin, "Authorization": "Bearer " + key,
+                            "Content-Type": "application/json"} | (headers or {}))
+        try:
+            connection.request("GET" if op is None else "POST", "/" if op is None else "/api",
+                               None if op is None else json.dumps({"op": op, **params}),
+                               request_headers)
+            response = connection.getresponse()
+            body = response.read()
+            assert response.status == expected, (op, response.status, body[:300])
+            if expected == 200:
+                assert response.getheader("Cache-Control") == "no-store"
+                assert "frame-ancestors 'none'" in response.getheader("Content-Security-Policy")
+            return json.loads(body) if op is not None else body
+        finally:
+            connection.close()
+
+    assert b"Take control" in send()
+    send(expected=403, headers={"Host": "wrong.example"})
+    send("frame", expected=403, headers={"Origin": "http://example.invalid"})
+    send("frame", expected=403, headers={"Authorization": "Bearer " + "0" * 64})
+    first = send("frame")
+    assert first["tab"] == 1 and not first["manual"]
+    assert first["png"] == browser("screenshot")["content"][0]["data"]
+    send("click", expected=409, x=42, y=70, tab=1)
+    epoch = send("take")["epoch"]
+    # New HTTP connections can watch, but reconnect does not return control.
+    assert send("frame")["manual"]
+    assert send("frame")["epoch"] == epoch
+    for name, args in (("inspect", {}), ("screenshot", {}), ("tab_list", {}),
+                       ("type", {"text":"should not appear"}), ("close", {}),
+                       ("render", {"profile":"test","file":"report.html"})):
+        denied = browser(name, **args)
+        assert denied["isError"], denied
+    send("click", expected=409, x=42, y=70, tab=2, epoch=epoch)
+    send("click", x=42, y=70, tab=1, epoch=epoch)
+    send("type", text="report-verified", tab=1, epoch=epoch)
+    assert send("frame")["png"] != first["png"]
+    new_epoch = send("take")["epoch"]
+    send("return", expected=409, epoch=epoch)
+    send("return", epoch=new_epoch)
+    send("key", expected=409, key="Tab", tab=1, epoch=new_epoch)
+    assert not send("frame")["manual"]
+    assert json.loads(browser("inspect")["content"][0]["text"])["page"]["activeElement"] == "INPUT"
+    # Restore the initial focus before the rest of the existing MCP smoke.
+    assert not browser("press_key", key="Shift+Tab")["isError"]
+
+
+    chromium = os.environ.get("AC_VIEWER_TEST_CHROMIUM")
+    if chromium:
+        from playwright.sync_api import expect, sync_playwright
+        with sync_playwright() as playwright:
+            # This Chromium renders the host-side UI; the guest below remains a fixture.
+            client = playwright.chromium.launch(executable_path=chromium)
+            try:
+                for width, height in ((1280, 840), (390, 844)):
+                    page = client.new_page(viewport={"width": width, "height": height})
+                    page.goto(origin)
+                    expect(page.get_by_role("heading", name="Browser")).to_be_visible()
+                    page.get_by_label("Viewer access key").fill(key)
+                    page.get_by_role("button", name="Connect").click()
+                    expect(page.locator("#mode")).to_have_text("Watching")
+                    img = page.get_by_role("img", name="Live view of the active Chromium tab")
+                    expect(img).to_be_visible()
+                    page.wait_for_function("document.querySelector('#screen').naturalWidth === 1024")
+                    assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+                    page.get_by_role("button", name="Take control").click()
+                    expect(page.locator("#mode")).to_have_text("You’re in control")
+                    assert browser("screenshot")["isError"]
+                    rendered = img.get_attribute("src")
+                    box = img.bounding_box()
+                    assert box
+                    img.click(position={"x": 42.5 * box["width"] / 1024,
+                                        "y": 70.5 * box["height"] / 768})
+                    expect(page.locator("#viewer")).to_have_attribute("aria-busy", "false")
+                    page.get_by_label("Text to type into the page").fill(
+                        "local fixture input" if width == 1280 else "report-verified")
+                    page.get_by_role("button", name="Type", exact=True).click()
+                    expect(img).not_to_have_attribute("src", rendered)
+                    page.get_by_role("button", name="Return to agent").click()
+                    expect(page.locator("#mode")).to_have_text("Watching")
+                    assert not browser("screenshot")["isError"]
+                    assert not browser("press_key", key="Shift+Tab")["isError"]
+                    page.close()
+            finally:
+                client.close()
 
 
 binary = str(Path(sys.argv[1]).resolve())
@@ -281,6 +390,16 @@ else:
         assert invalid.returncode and not invalid.stdout
         session(binary, "example", env, allow_exec=True)
         session(binary, "example", env, allow_browser=True)
+        try:
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 0))
+        except PermissionError:
+            if os.environ.get("AC_REQUIRE_WEB_SMOKE") == "1":
+                raise
+            print("Skipped Browser web smoke: local socket access is unavailable.")
+        else:
+            session(binary, "example", env, allow_browser=True, viewer_key=Path(root) / "viewer.key")
+            print("Verified owner-only web viewing, takeover and handback on the MCP browser fixture.")
         sdk = os.environ.get("AC_MCP_SDK_PYTHON")
         if sdk:
             sdk_check = [sdk, str(Path(__file__).with_name("mcp-sdk-smoke.py").resolve()),

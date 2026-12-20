@@ -19,7 +19,7 @@ jobs:
       - run: cargo +1.88.0 test --locked
       - run: bash tests/install-offline.sh
       - run: cargo +1.88.0 build --locked
-      - run: timeout 45s python3 tests/mcp-smoke.py target/debug/agent-computer
+      - run: AC_REQUIRE_WEB_SMOKE=1 timeout 60s python3 tests/mcp-smoke.py target/debug/agent-computer
       - run: timeout 30s python3 tests/docker-test-double.py target/debug/agent-computer
       - run: timeout 30s python3 tests/job-receipt.py target/debug/agent-computer
       - run: timeout 30s python3 tests/microvm-bundle.py target/debug/agent-computer --require-socket
