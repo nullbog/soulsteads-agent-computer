@@ -1,5 +1,8 @@
 //! One offline, workspace-bound Chromium session over a private DevTools pipe.
-use super::{Result, Workspace, browser};
+use super::{
+    Result,
+    browser::{self, Target},
+};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, process::Stdio, time::Duration};
 use tokio::{
@@ -20,6 +23,7 @@ struct Tab {
 }
 
 pub(super) struct Browser {
+    target: Target,
     child: Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
@@ -31,29 +35,21 @@ pub(super) struct Browser {
 }
 
 impl Browser {
-    pub(super) async fn open(workspace: &Workspace, profile: &str, file: &str) -> Result<Self> {
-        let profile = browser::profile_path(profile)?;
-        browser::local_file(file)?;
+    pub(super) async fn open(workspace: &Target, profile: &str, file: &str) -> Result<Self> {
+        let profile = workspace.profile(profile)?;
+        workspace.page(file)?;
         let w = workspace.clone();
-        let running = tokio::task::spawn_blocking(move || w.running())
+        let launch = tokio::task::spawn_blocking(move || w.command(true))
             .await
             .map_err(|_| "workspace status check interrupted")??;
-        if !running {
-            return Err("start the assigned workspace before opening Chromium".into());
-        }
 
-        // Chromium reads CDP on fd 3 and replies on fd 4. Keep regular browser
-        // stdout separate. The shell program is constant and user data is argv.
-        // No network port, credentials, host browser, or sandbox-disabling flag.
-        let exec = workspace.runtime.command()?;
-        let mut child = Command::from(exec)
+        // Keep regular output separate from Chromium's private DevTools pipe.
+        let mut command = Command::from(launch);
+        if matches!(workspace, Target::Container(_)) {
+            command.arg("/bin/sh");
+        }
+        let mut child = command
             .args([
-                "exec",
-                "-i",
-                "--user=1000:1000",
-                "--workdir=/workspace",
-                &workspace.container,
-                "/bin/sh",
                 "-c",
                 r#"exec "$@" 3<&0 4>&1 1>&2"#,
                 "agent-computer-browser",
@@ -81,6 +77,7 @@ impl Browser {
                 .ok_or("browser output pipe is unavailable")?,
         );
         let mut session = Self {
+            target: workspace.clone(),
             child,
             input,
             output,
@@ -104,7 +101,7 @@ impl Browser {
     }
 
     pub(super) async fn open_tab(&mut self, file: &str) -> Result<Value> {
-        browser::local_file(file)?;
+        self.target.page(file)?;
         if self.tabs.len() >= MAX_TABS {
             return Err("browser has the maximum of four managed tabs".into());
         }
@@ -295,7 +292,7 @@ impl Browser {
     }
 
     pub(super) async fn navigate(&mut self, file: &str) -> Result<Value> {
-        let url = browser::local_file(file)?;
+        let url = self.target.page(file)?;
         let r = self.call("Page.navigate", json!({"url":url}), true).await?;
         if r.get("errorText").is_some() {
             return Err("Chromium could not open the workspace HTML file".into());

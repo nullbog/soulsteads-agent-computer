@@ -79,9 +79,9 @@ foreground serial console, and no network or shared host directories. See
 
 Before advertising microVM support for unattended agent tasks, qualify two
 actual KVM guests on a disposable host, verify disk persistence across clean
-shutdown, and add workspace-bound guest transport. It should eventually support
-the same scoped status, command, artifact and browser interfaces without
-bringing VM lifecycle controls into agent tools. macOS virtualization is
+shutdown, and exercise the browser through its opt-in, workspace-bound guest
+port. Add scoped command and artifact interfaces separately without bringing
+VM lifecycle controls into agent tools. macOS virtualization is
 separate from Linux KVM.
 
 ## Demo that defines done

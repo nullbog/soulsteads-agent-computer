@@ -1,7 +1,9 @@
 """Exercise the installed CLI's operator-only validation without requiring KVM."""
+import errno
 import os
 from pathlib import Path
 import platform
+import socket
 import subprocess
 import sys
 import tempfile
@@ -52,6 +54,44 @@ with tempfile.TemporaryDirectory() as folder:
     (bundle / "initrd").symlink_to(root / "absent")
     assert "regular file" in run("check", bundle).stderr
     assert run("mcp", bundle).returncode != 0
+    assert run("guest-browser").returncode != 0
+    (bundle / "initrd").unlink()
+    assert "without spaces or commas" in run("browser-mcp", bundle).stderr
+    browser_bundle = root / "browser"
+    bundle.rename(browser_bundle)
+    bundle = browser_bundle
+    assert "no browser socket" in run("browser-mcp", bundle).stderr
+    socket_path = bundle / "browser.sock"
+    socket_path.write_bytes(b"not a socket")
+    assert "non-socket" in run("browser-mcp", bundle).stderr
+    socket_path.unlink()
+    try:
+        server = socket.socket(socket.AF_UNIX)
+    except PermissionError as exc:
+        if "--require-socket" in sys.argv or exc.errno not in {errno.EPERM, errno.EACCES}:
+            raise
+        print("Unix socket relay not exercised: this sandbox forbids AF_UNIX sockets.")
+    else:
+        with server:
+            server.settimeout(5)
+            server.bind(str(socket_path))
+            server.listen(1)
+            with subprocess.Popen([binary, "microvm", "browser-mcp", bundle],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL) as relay:
+                connection, _ = server.accept()
+                with connection:
+                    connection.settimeout(5)
+                    relay.stdin.write(b'{"id":1}\n')
+                    relay.stdin.flush()
+                    received = connection.makefile("rb")
+                    assert received.readline() == b'{"id":1}\n'
+                    connection.sendall(b'{"id":1,"result":{}}\n')
+                    assert relay.stdout.readline() == b'{"id":1,"result":{}}\n'
+                    relay.stdin.close()
+                    assert received.read() == b""
+                    received.close()
+                    assert relay.wait(timeout=5) == 0
 if not Path("/dev/kvm").exists():
     result = run("doctor")
     assert result.returncode != 0 and "/dev/kvm" in result.stderr, result

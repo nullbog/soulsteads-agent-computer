@@ -18,7 +18,7 @@ const MAX_REQUEST: usize = 64 * 1024;
 
 #[derive(Clone)]
 struct AgentComputer {
-    workspace: Workspace,
+    target: browser::Target,
     allow_exec: bool,
     allow_browser: bool,
     artifact: Option<String>,
@@ -36,11 +36,24 @@ impl AgentComputer {
         receipt: Option<Receipt>,
     ) -> Self {
         Self {
-            workspace,
+            target: browser::Target::Container(workspace),
             allow_exec,
             allow_browser,
             artifact,
             receipt: receipt.map(Arc::new),
+            job_slot: Arc::new(Semaphore::new(1)),
+            browser: Arc::new(Mutex::new(BrowserState::default())),
+        }
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fn guest_browser() -> Self {
+        Self {
+            target: browser::Target::MicrovmGuest,
+            allow_exec: false,
+            allow_browser: true,
+            artifact: None,
+            receipt: None,
             job_slot: Arc::new(Semaphore::new(1)),
             browser: Arc::new(Mutex::new(BrowserState::default())),
         }
@@ -262,21 +275,27 @@ fn tool_result(result: Result<Value>) -> CallToolResponse {
 }
 
 fn dispatch(
-    workspace: &Workspace,
+    target: &browser::Target,
     allow_exec: bool,
     allow_browser: bool,
     approved_artifact: Option<&str>,
     name: &str,
     args: &Value,
 ) -> Result<Value> {
-    match name {
-        "computer_status" if args.as_object().is_some_and(|obj| obj.is_empty()) => {
-            Ok(json!({"workspace":workspace.id, "running":workspace.running()?}))
+    let container = || {
+        #[allow(irrefutable_let_patterns)]
+        if let browser::Target::Container(workspace) = target {
+            Ok(workspace)
+        } else {
+            Err("tool is not available for this connection".to_owned())
         }
+    };
+    match name {
+        "computer_status" if args.as_object().is_some_and(|obj| obj.is_empty()) => target.status(),
         "computer_status" => Err("computer_status takes no arguments".into()),
         "artifact_read" if args.as_object().is_some_and(|obj| obj.is_empty()) => {
             let name = approved_artifact.ok_or("tool is not available for this connection")?;
-            Ok(json!({"filename": name, "text": artifact::read(workspace, name)?}))
+            Ok(json!({"filename": name, "text": artifact::read(container()?, name)?}))
         }
         "guest_run" if allow_exec => {
             let args = args
@@ -290,10 +309,10 @@ fn dispatch(
                 .map(Value::as_str)
                 .collect::<Option<Vec<_>>>()
                 .ok_or("guest_run arguments must be strings")?;
-            Ok(guest_json(guest_exec(workspace, &argv)?))
+            Ok(guest_json(guest_exec(container()?, &argv)?))
         }
         "browser_status" if allow_browser && args.as_object().is_some_and(|obj| obj.is_empty()) => {
-            Ok(guest_json(browser::probe(workspace)?))
+            Ok(guest_json(browser::probe_at(target)?))
         }
         "browser_render" if allow_browser => {
             let object = args
@@ -308,7 +327,7 @@ fn dispatch(
                 .get("file")
                 .and_then(Value::as_str)
                 .ok_or("a filename is required")?;
-            Ok(guest_json(browser::render(workspace, profile, file)?))
+            Ok(guest_json(browser::render_at(target, profile, file)?))
         }
         _ => Err("tool is not available for this connection".into()),
     }
@@ -325,7 +344,7 @@ fn guest_json(result: GuestResult) -> Value {
 }
 
 async fn interactive(
-    workspace: &Workspace,
+    workspace: &browser::Target,
     state: &mut BrowserState,
     name: &str,
     args: &Value,
@@ -367,8 +386,8 @@ async fn interactive(
         }
         let profile = string("profile")?;
         let file = string("file")?;
-        browser::profile_path(profile)?;
-        browser::local_file(file)?;
+        workspace.profile(profile)?;
+        workspace.page(file)?;
         state.exit_unconfirmed = true;
         let process = Browser::open(workspace, profile, file).await?;
         state.live = Some(process);
@@ -492,7 +511,7 @@ impl ServerHandler for AgentComputer {
             };
             let args = Value::Object(request.arguments.unwrap_or_default());
             return Ok(
-                match interactive(&self.workspace, &mut state, &request.name, &args).await {
+                match interactive(&self.target, &mut state, &request.name, &args).await {
                     Ok(result) => result,
                     Err(err) => tool_result(Err(err)),
                 },
@@ -526,7 +545,7 @@ impl ServerHandler for AgentComputer {
         } else {
             None
         };
-        let workspace = self.workspace.clone();
+        let workspace = self.target.clone();
         let allow_exec = self.allow_exec;
         let allow_browser = self.allow_browser;
         let approved_artifact = self.artifact.clone();
@@ -562,17 +581,25 @@ pub(super) fn serve(
     receipt: Option<Receipt>,
 ) -> Result<()> {
     workspace.both_owned()?;
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| e.to_string())?;
-    let server = AgentComputer::new(
+    serve_stdio(AgentComputer::new(
         workspace.clone(),
         allow_exec,
         allow_browser,
         artifact,
         receipt,
-    );
+    ))
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub(super) fn serve_guest_browser() -> Result<()> {
+    serve_stdio(AgentComputer::guest_browser())
+}
+
+fn serve_stdio(server: AgentComputer) -> Result<()> {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
     rt.block_on(async move {
         let (input, output) = stdio();
         let transport = AsyncRwTransport::<RoleServer, _, _>::new(input, output)
@@ -606,7 +633,9 @@ mod tests {
         assert_eq!(tools(false, true, false, false)[1].name, "browser_status");
         assert_eq!(tools(false, true, false, false)[2].name, "browser_render");
         assert_eq!(tools(false, false, false, true)[1].name, "job_status");
-        let ws = Workspace::new("alpha", super::super::Runtime::Podman).unwrap();
+        let ws = browser::Target::Container(
+            Workspace::new("alpha", super::super::Runtime::Podman).unwrap(),
+        );
         assert!(
             dispatch(
                 &ws,
@@ -640,6 +669,46 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[tokio::test]
+    async fn guest_browser_uses_the_container_browser_tools_without_execution_grants() {
+        let (server_pipe, client_pipe) = tokio::io::duplex(32768);
+        let server = tokio::spawn(async move {
+            AgentComputer::guest_browser()
+                .serve(server_pipe)
+                .await
+                .unwrap()
+                .waiting()
+                .await
+                .unwrap();
+        });
+        let client = ()
+            .serve_with_lifecycle(
+                client_pipe,
+                ClientLifecycleMode::Discover {
+                    preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+                },
+            )
+            .await
+            .unwrap();
+        let entries = client.list_all_tools().await.unwrap();
+        let actual: Vec<_> = entries.iter().map(|entry| entry.name.as_ref()).collect();
+        let wanted = tools(false, true, false, false);
+        assert_eq!(
+            actual,
+            wanted.iter().map(|t| t.name.as_ref()).collect::<Vec<_>>()
+        );
+        for name in ["guest_run", "artifact_read", "job_status"] {
+            let result = client
+                .call_tool(CallToolRequestParams::new(name))
+                .await
+                .unwrap();
+            assert_eq!(result.is_error, Some(true));
+        }
+        client.cancel().await.unwrap();
+        server.await.unwrap();
     }
 
     #[tokio::test]

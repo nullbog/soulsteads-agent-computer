@@ -2,8 +2,8 @@
 
 Agent Computer can launch an offline Linux guest with a separate kernel on an
 **x86-64 Linux host**. This is a foreground operator console, not yet a
-container replacement for MCP, guest command execution, artifact transfer, or
-browser automation. Podman and Docker are unchanged.
+container replacement for general guest commands or artifact transfer. The
+browser is opt-in; Podman and Docker are unchanged.
 
 ## Prepare the host and guest
 
@@ -53,3 +53,44 @@ bytes. A second guest using a separate freshly prepared disk must not have
 that file. Compile-time and mocked launch checks do not count as a KVM boot.
 The [QEMU microvm guide](https://www.qemu.org/docs/master/system/i386/microvm.html)
 describes the machine and kernel requirements.
+
+
+## Use the browser from an MCP client
+
+This is the same offline Chromium tool set as in containers: status, one-shot
+render, inspect, screenshots, click, type, keyboard, scroll and up to four
+tabs. There is no guest command or artifact tool on this connection.
+Existing container clients do not change.
+
+1. Prepare the trusted guest with `/usr/bin/chromium`, the Agent Computer
+   binary, udev's `/dev/virtio-ports` links, and Linux virtio-console support.
+   Create a physical `/workspace` owned by the unprivileged browser user; put
+   any HTML files to open directly in it. Give only that guest user read/write
+   access to the `org.soulsteads.browser` virtio device. Do not run Chromium as
+   root or disable its sandbox.
+2. On the host, boot with `agent-computer microvm run <bundle> --allow-browser`.
+   Browser-enabled boots have 1 GiB of guest RAM and still have no NIC or host
+   mounts. QEMU listens on `browser.sock` inside the private bundle directory.
+   Use a short physical path with no spaces or commas.
+3. From the guest **serial console**, run the following as the browser user.
+   This attaches just the browser's MCP stdin and stdout to the dedicated
+   device; its diagnostics stay in the guest terminal.
+
+   ```sh
+   device=/dev/virtio-ports/org.soulsteads.browser
+   (exec 3<>"$device" && agent-computer microvm guest-browser <&3 >&3)
+   ```
+
+4. Configure the host MCP client with the absolute Agent Computer binary as
+   its command and `["microvm", "browser-mcp", "/absolute/path/to/bundle"]`
+   as its arguments. If initialization times out, check the guest command
+   and port permissions, then reconnect explicitly.
+
+Only one client/guest browser server should use the port at a time. A new
+connection gets new tabs; named profiles persist on the guest disk. If the
+client disconnects, inspect the guest terminal, stop any old browser server,
+and start a fresh one before reconnecting. No tool call is replayed. If an
+unclean VM stop leaves `browser.sock`, remove it only after confirming that
+QEMU is no longer using the bundle. The launcher never removes an existing
+socket itself. The serial console, QEMU monitor, and host filesystem are not
+available through this MCP link.

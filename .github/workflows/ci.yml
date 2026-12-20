@@ -22,7 +22,7 @@ jobs:
       - run: timeout 45s python3 tests/mcp-smoke.py target/debug/agent-computer
       - run: timeout 30s python3 tests/docker-test-double.py target/debug/agent-computer
       - run: timeout 30s python3 tests/job-receipt.py target/debug/agent-computer
-      - run: timeout 30s python3 tests/microvm-bundle.py target/debug/agent-computer
+      - run: timeout 30s python3 tests/microvm-bundle.py target/debug/agent-computer --require-socket
       - name: Verify KVM when available to the runner user
         run: |
           if [ "$(uname -m)" != x86_64 ] || [ ! -c /dev/kvm ] || [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then

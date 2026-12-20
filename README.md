@@ -39,8 +39,9 @@ Use [rootless Docker Engine](https://docs.docker.com/engine/security/rootless/ti
 On Linux x86-64, try the optional [KVM microVM preview](docs/microvm.md) with an
 operator-prepared guest bundle. It boots a separate Linux kernel using QEMU,
 keeps the private disk across runs, and has no guest network or host directory
-mounts. Docker and Podman remain unchanged. Container MCP, browser, and artifact
-tools do not control this preview.
+mounts. Docker and Podman remain unchanged. Opt into the same offline
+Chromium MCP tools through the dedicated microVM browser port; general command
+and artifact tools are not exposed through it.
 
 ## Use it from an MCP client
 

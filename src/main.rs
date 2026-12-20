@@ -22,7 +22,8 @@ Usage (prefix a command with --runtime docker to use rootless Docker):
   agent-computer doctor
   agent-computer microvm doctor
   agent-computer microvm check <bundle>
-  agent-computer microvm run <bundle>
+  agent-computer microvm run <bundle> [--allow-browser]
+  agent-computer microvm browser-mcp <bundle>
   agent-computer init <workspace> <registry/image@sha256:digest>
   agent-computer start <workspace>
   agent-computer status <workspace>
@@ -222,9 +223,8 @@ fn guest_exec_with_limits(
     if !workspace.running()? {
         return Err("workspace is stopped; ask the operator to start it".into());
     }
-    let mut child = workspace
-        .runtime
-        .command()?
+    let mut command = workspace.runtime.command()?;
+    command
         .arg("exec")
         .args(input.is_some().then_some("-i"))
         .args([
@@ -236,7 +236,16 @@ fn guest_exec_with_limits(
             "2",
             "30",
         ])
-        .args(argv)
+        .args(argv);
+    capture_workspace_command(command, input, output_limit)
+}
+
+fn capture_workspace_command(
+    mut command: std::process::Command,
+    input: Option<Vec<u8>>,
+    output_limit: usize,
+) -> Result<GuestResult> {
+    let mut child = command
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {
