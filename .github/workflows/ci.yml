@@ -14,6 +14,14 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: rustup toolchain install 1.88.0 --profile minimal --component rustfmt,clippy
+      - run: rustup default 1.88.0
+      - name: Cache locked Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: computer-ci-debug-1.88.0
+          cache-bin: 'false'
+          cache-workspace-crates: 'false'
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - run: cargo +1.88.0 fmt --check
       - run: cargo +1.88.0 clippy --locked --all-targets -- -D warnings
       - run: cargo +1.88.0 test --locked
@@ -42,6 +50,14 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: rustup toolchain install 1.88.0 --profile minimal
+      - run: rustup default 1.88.0
+      - name: Cache locked Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: computer-rootless-debug-1.88.0
+          cache-bin: 'false'
+          cache-workspace-crates: 'false'
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Ensure Podman is installed on the test runner
         run: |
           if ! command -v podman; then

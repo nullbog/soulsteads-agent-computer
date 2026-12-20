@@ -18,6 +18,14 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: rustup toolchain install 1.88.0 --profile minimal
+      - run: rustup default 1.88.0
+      - name: Cache locked Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: computer-package-release-1.88.0-${{ matrix.runner }}
+          cache-bin: 'false'
+          cache-workspace-crates: 'false'
+          save-if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
       - run: cargo +1.88.0 test --locked
       - run: cargo +1.88.0 build --locked --release
       - name: Package and verify the same native binary
