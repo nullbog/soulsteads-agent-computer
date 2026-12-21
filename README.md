@@ -12,6 +12,14 @@ Agent Computer is a standalone, self-hosted workspace tool built in Rust. Start 
 
 The [versioned installer](install.sh) accepts an exact release tag or a local bundle for offline use. See [release verification and Homebrew](packaging/README.md#homebrew) and the [changelog](CHANGELOG.md).
 
+## See the browser handoff
+
+Watch the agent’s browser, take control to check a report or add a note, then hand back the same tab. See [how to try the browser viewer](#watch-or-take-over-from-your-browser).
+
+![Agent Computer’s desktop browser viewer in manual control, showing a sample returns report and the Return to agent button](docs/screenshots/browser-handoff-desktop.png)
+
+*Desktop capture from the browser viewer with a sample report and a local test workspace.*
+
 ## Try the lifecycle from source
 
 On Linux with Rust 1.88 or later and working **rootless Podman** (the default):
