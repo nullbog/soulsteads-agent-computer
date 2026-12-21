@@ -8,7 +8,7 @@ sums=$2
 [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] && [ -f "$sums" ] || usage
 fail() { printf 'render-formula: %s\n' "$*" >&2; exit 1; }
 hash_for() {
-    local asset=$1 line= answer=
+    local asset=$1 line='' answer=''
     while IFS= read -r line || [ -n "$line" ]; do
         if [[ "$line" == *"  $asset" ]]; then
             [[ "$line" =~ ^([0-9a-f]{64})\ \ (.*)$ ]] && [ "${BASH_REMATCH[2]}" = "$asset" ] ||
@@ -23,6 +23,10 @@ hash_for() {
 repo=https://github.com/soulsteads/soulsteads-agent-computer
 mac="agent-computer-$tag-aarch64-apple-darwin.tar.gz"
 linux="agent-computer-$tag-x86_64-unknown-linux-gnu.tar.gz"
+intel="agent-computer-$tag-x86_64-apple-darwin.tar.gz"
+arm="agent-computer-$tag-aarch64-unknown-linux-gnu.tar.gz"
+intel_sha=$(hash_for "$intel")
+arm_sha=$(hash_for "$arm")
 mac_sha=$(hash_for "$mac")
 linux_sha=$(hash_for "$linux")
 cat <<RUBY
@@ -34,20 +38,30 @@ class AgentComputer < Formula
   license "Apache-2.0"
 
   on_macos do
-    depends_on arch: :arm64
-    url "$repo/releases/download/$tag/$mac"
-    sha256 "$mac_sha"
+    on_arm do
+      url "$repo/releases/download/$tag/$mac"
+      sha256 "$mac_sha"
+    end
+    on_intel do
+      url "$repo/releases/download/$tag/$intel"
+      sha256 "$intel_sha"
+    end
   end
 
   on_linux do
-    depends_on arch: :x86_64
-    url "$repo/releases/download/$tag/$linux"
-    sha256 "$linux_sha"
+    on_arm do
+      url "$repo/releases/download/$tag/$arm"
+      sha256 "$arm_sha"
+    end
+    on_intel do
+      url "$repo/releases/download/$tag/$linux"
+      sha256 "$linux_sha"
+    end
   end
 
   def install
     bin.install "agent-computer"
-    pkgshare.install "LICENSE" if File.file?("LICENSE")
+    pkgshare.install "LICENSE", "THIRD-PARTY-NOTICES", "THIRD-PARTY-NOTICES.sha256"
   end
 
   test do

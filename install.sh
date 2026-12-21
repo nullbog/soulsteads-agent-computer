@@ -18,7 +18,7 @@ This does not install Podman, change permissions, or start a service.
 USAGE
     }
 
-    tag= bindir= release_dir= via_gh=false
+    tag='' bindir='' release_dir='' via_gh=false
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --help|-h) usage; exit 0 ;;
@@ -45,8 +45,10 @@ USAGE
 
     case "$(uname -s):$(uname -m)" in
         Linux:x86_64) target=x86_64-unknown-linux-gnu ;;
+        Linux:aarch64|Linux:arm64) target=aarch64-unknown-linux-gnu ;;
         Darwin:arm64) target=aarch64-apple-darwin ;;
-        *) die "no release package for this platform (supported: Linux x86_64 and Apple Silicon macOS)" ;;
+        Darwin:x86_64) target=x86_64-apple-darwin ;;
+        *) die "no release package for this platform (supported: x86-64 and ARM64 on Linux and macOS)" ;;
     esac
     repo=soulsteads/soulsteads-agent-computer
     asset="agent-computer-${tag}-${target}.tar.gz"
@@ -112,9 +114,13 @@ USAGE
 
     # Stream only the expected member, never extract archive paths onto the host.
     members=$(tar -tzf "$archive") || die "invalid release archive"
+    notices=false
     case "$members" in
-        agent-computer|$'agent-computer\nLICENSE') ;;
-        *) die "release archive must contain only agent-computer and optional LICENSE" ;;
+        $'agent-computer\nLICENSE\nTHIRD-PARTY-NOTICES\nTHIRD-PARTY-NOTICES.sha256')
+            notices=true ;;
+        agent-computer|$'agent-computer\nLICENSE')
+            [ "$tag" = v0.1.0 ] || die "release notices missing" ;;
+        *) die "release archive must contain only agent-computer and the release notices" ;;
     esac
     tar -xzOf "$archive" agent-computer > "$tmp/agent-computer" || die "cannot read the release binary"
     [ -s "$tmp/agent-computer" ] || die "release binary is empty"
@@ -129,6 +135,23 @@ USAGE
     destination="$bindir/agent-computer"
     [ ! -L "$destination" ] && { [ ! -e "$destination" ] || [ -f "$destination" ]; } ||
         die "refusing to replace a symlink or non-file at $destination"
+    if [ "$notices" = true ]; then
+        # Keep notices outside PATH and retain the old set when upgrading.
+        notice_dir="$bindir/.agent-computer-notices-$expected"
+        for file in LICENSE THIRD-PARTY-NOTICES THIRD-PARTY-NOTICES.sha256; do
+            tar -xzOf "$archive" "$file" > "$tmp/$file"
+            [ -s "$tmp/$file" ] || die "empty notice file"
+        done
+        if mkdir -m 700 -- "$notice_dir" 2>/dev/null; then
+            cp -- "$tmp/LICENSE" "$tmp/THIRD-PARTY-NOTICES" "$tmp/THIRD-PARTY-NOTICES.sha256" "$notice_dir/"
+        else
+            [ -d "$notice_dir" ] && [ ! -L "$notice_dir" ] || die "invalid notice directory"
+            for file in LICENSE THIRD-PARTY-NOTICES THIRD-PARTY-NOTICES.sha256; do
+                [ -f "$notice_dir/$file" ] && [ ! -L "$notice_dir/$file" ] &&
+                    cmp -s "$tmp/$file" "$notice_dir/$file" || die "release notices conflict"
+            done
+        fi
+    fi
     staging=$(mktemp "$bindir/.agent-computer.XXXXXXXX")
     cp -- "$tmp/agent-computer" "$staging"
     chmod 0755 "$staging"

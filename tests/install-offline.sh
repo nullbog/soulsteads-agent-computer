@@ -14,7 +14,7 @@ make_release() {
 printf '%s\\n' 'agent-computer $version'
 BIN
     local prefix="agent-computer-$tag" asset target
-    for target in x86_64-unknown-linux-gnu aarch64-apple-darwin; do
+    for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin; do
         asset="$prefix-$target.tar.gz"
         tar -czf "$root/release/$asset" -C "$root/payload" agent-computer
     done
@@ -55,7 +55,9 @@ if command -v ruby >/dev/null 2>&1; then ruby -c "$root/agent-computer.rb"; fi
 
 case "$(uname -s):$(uname -m)" in
     Linux:x86_64) target=x86_64-unknown-linux-gnu ;;
+    Linux:aarch64|Linux:arm64) target=aarch64-unknown-linux-gnu ;;
     Darwin:arm64) target=aarch64-apple-darwin ;;
+    Darwin:x86_64) target=x86_64-apple-darwin ;;
     *) printf 'unsupported test host\n' >&2; exit 1 ;;
 esac
 asset="$root/release/agent-computer-$tag-$target.tar.gz"
@@ -88,6 +90,11 @@ published="$root/packaged/agent-computer-$tag-$target.tar.gz"
 cp -- "$published.sha256" "$root/packaged/SHA256SUMS"
 [ "$(tar -xzOf "$published" LICENSE)" = "fixture license" ]
 bash ./install.sh --version "$tag" --release-dir "$root/packaged" --bin-dir "$root/packaged-install"
+cmp -- "$root/payload/agent-computer" "$root/packaged-install/agent-computer"
+cmp THIRD-PARTY-NOTICES "$root/packaged-install"/.agent-computer-notices-*/THIRD-PARTY-NOTICES
+bash ./install.sh --version "$tag" --release-dir "$root/packaged" --bin-dir "$root/packaged-install"
+printf 'corrupt' > "$root/packaged-install"/.agent-computer-notices-*/THIRD-PARTY-NOTICES
+if bash ./install.sh --version "$tag" --release-dir "$root/packaged" --bin-dir "$root/packaged-install"; then exit 1; fi
 cmp -- "$root/payload/agent-computer" "$root/packaged-install/agent-computer"
 if bash packaging/package-release.sh "$tag" "$root/payload/agent-computer" "$root/payload/LICENSE" "$root/packaged"; then exit 1; fi
 
