@@ -44,6 +44,36 @@ jobs:
           fi
           target/debug/agent-computer microvm doctor
 
+  published-release-install:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Install the published package with the README command
+        env:
+          INSTALL_REF: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d "$RUNNER_TEMP/agent-computer-stream.XXXXXXXX")
+          trap 'rm -rf -- "$tmp"' EXIT
+          export HOME="$tmp/home" XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data"
+          mkdir -m 700 "$HOME"
+          [[ "$INSTALL_REF" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$INSTALL_REF"
+          curl -fsSL "https://raw.githubusercontent.com/soulsteads/soulsteads-agent-computer/$INSTALL_REF/install.sh" | bash
+          bin="$HOME/.local/bin"
+          test -x "$bin/agent-computer"
+          "$bin/agent-computer" --version | grep -Ex 'agent-computer [0-9]+\.[0-9]+\.[0-9]+'
+          "$bin/agent-computer" --help > /dev/null
+          notices=("$bin"/.agent-computer-notices-*)
+          test "${#notices[@]}" -eq 1
+          test -s "${notices[0]}/LICENSE"
+          (cd "${notices[0]}" && sha256sum -c THIRD-PARTY-NOTICES.sha256)
+
   rootless-lifecycle:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
