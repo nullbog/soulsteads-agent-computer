@@ -11,27 +11,33 @@ provides native Linux and macOS archives and Linux Debian packages. Follow the
 use Homebrew. Running a workspace requires a Linux host with a supported
 rootless engine. The native macOS CLI does not provision that host.
 
-## Try the lifecycle from source
+<a name="try-the-lifecycle-from-source"></a>
 
-On Linux with Rust 1.88 or later and working **rootless Podman** (the default):
+## Create your persistent workspace
+
+Run these commands on the Linux machine that will hold your workspace, as your ordinary user with working **rootless Podman**. The workflow also works with `--runtime docker` after [rootless Docker setup](#use-docker-instead). Use the installed `agent-computer` executable; if your shell hasn't picked up `~/.local/bin` yet, add it to PATH for this session.
+
+1. Run `agent-computer doctor` to check the machine and engine.
+2. From your rootless Podman account, pull the trusted image your agent needs. Use its full `registry/repository@sha256:…` reference from `podman image inspect IMAGE` (look for `RepoDigests`).
+3. Set the image below to that exact local reference and choose a workspace name to keep. Run `init` once.
 
 ```bash
-cargo build --locked
-target/debug/agent-computer doctor
-podman pull docker.io/library/busybox:1.37.0
-image=$(podman image inspect --format '{{index .RepoDigests 0}}' docker.io/library/busybox:1.37.0)
-target/debug/agent-computer init example "$image"
-target/debug/agent-computer start example
-target/debug/agent-computer status example
-target/debug/agent-computer exec example -- /bin/ls -la
-target/debug/agent-computer stop example
+workspace=my-workspace
+image='REPLACE_WITH_YOUR_LOCALLY_PRESENT_DIGEST_PINNED_IMAGE'
+agent-computer init "$workspace" "$image" &&
+  agent-computer start "$workspace" &&
+  agent-computer status "$workspace"
 ```
 
-`init` requires an explicitly preloaded digest-pinned image. The lifecycle commands do not pull images or delete workspace data. The preview uses your local Podman user account and is not an API for untrusted tenants. Do not give an untrusted agent unrestricted access to your host login.
+A running status means the workspace is ready. [Connect your actual agent](#use-it-from-an-mcp-client) or [bring in a file and retrieve an output](#bring-an-input-file-in-and-retrieve-a-saved-report). The runtime stores files in a workspace volume under your rootless engine account; `stop` doesn't delete the files or workspace. Later, run `start` with the same workspace name and engine. Do not rerun `init` for an existing workspace.
 
-For trusted shell-enabled agents, see the [Agent Computer skill](../skills/agent-computer/SKILL.md). For the versioned Bash installer and Homebrew formula workflow, see [packaging](../packaging/README.md). A native Mac binary alone cannot run Linux workspaces.
+```bash
+agent-computer stop "$workspace"
+# To resume later, use the same name:
+agent-computer start "$workspace"
+```
 
-See the [roadmap](../ROADMAP.md) for what to build first and how to tell when it works.
+Provisioning requires an explicitly preloaded digest-pinned image. Agent Computer doesn't pull it, start a desktop service, or mount your home directory. This preview is for trusted local agents and operators, not mutually untrusted tenants. For a source build, see [Contributing](../CONTRIBUTING.md).
 
 ## Use Docker instead
 
@@ -48,7 +54,7 @@ and artifact tools are not exposed through it.
 
 ## Use it from an MCP client
 
-Configure a local stdio server by setting its command to the path to `agent-computer` and its arguments to `["mcp", "example"]`. This exposes only workspace status. When you want the agent to run commands, opt in with `["mcp", "example", "--allow-exec"]`. It cannot choose another workspace or provision one through MCP. Start the workspace with the operator CLI before assigning work.
+Configure a local stdio server by setting its command to the path to `agent-computer` and its arguments to `["mcp", "my-workspace"]` (replace `my-workspace` with your workspace name). This exposes only workspace status. When you want the agent to run commands, opt in with `["mcp", "my-workspace", "--allow-exec"]`. It cannot choose another workspace or provision one through MCP. Start the workspace with the operator CLI before assigning work.
 
 The adapter uses the [official Rust MCP SDK](https://github.com/modelcontextprotocol/rust-sdk) (`rmcp` 3.16.0). It supports current date-versioned [MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28) discovery and the older initialize-based protocol used by existing clients.
 

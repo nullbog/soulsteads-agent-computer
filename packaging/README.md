@@ -48,7 +48,7 @@ Generate a local formula from all four verified archive entries. The formula dow
 bash packaging/render-formula.sh v0.2.0 dist/SHA256SUMS > agent-computer.rb
 ```
 
-Test a generated formula in a local tap with `brew install` and `brew test` before updating a public tap. See [the lifecycle guide](../README.md#try-the-lifecycle-from-source) for Linux engine setup.
+Test a generated formula in a local tap with `brew install` and `brew test` before updating a public tap. See [the lifecycle guide](../docs/workspace-guide.md#create-your-persistent-workspace) for Linux engine setup.
 
 ## Maintainer checks
 

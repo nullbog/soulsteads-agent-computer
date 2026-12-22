@@ -28,7 +28,13 @@ Use Agent Computer alongside an agent you already run. You can operate workspace
 
 [Choose a native archive or Debian package](packaging/README.md) for your host. The CLI is built for Linux and macOS on x86-64 and ARM64. Running a workspace requires a Linux host with a supported rootless engine. The installer leaves your engine and workspace settings alone.
 
-The [versioned installer](install.sh) accepts an exact release tag or a local bundle for offline use. See [release verification and Homebrew](packaging/README.md#homebrew) and the [changelog](CHANGELOG.md).
+Install the published CLI without cloning the repository:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-computer/v0.2.0/install.sh -o agent-computer-install.sh && bash agent-computer-install.sh --version v0.2.0
+```
+
+The installer checks the selected archive against the release manifest and installs to `~/.local/bin`. See [release verification and Homebrew](packaging/README.md#homebrew) for alternatives and offline use.
 
 ## See the browser handoff
 
@@ -38,9 +44,11 @@ Watch the agent’s browser, take control to check a report or add a note, then 
 
 *Desktop capture from the browser viewer with a sample report and a local test workspace.*
 
-## Try the lifecycle from source
+<a name="try-the-lifecycle-from-source"></a>
 
-Start with the [rootless Podman quickstart](docs/workspace-guide.md#try-the-lifecycle-from-source). The quickstart uses a Linux host. Docker is an alternative. The optional KVM microVM preview needs a compatible Linux host and an operator-prepared guest.
+## Create your persistent workspace
+
+After installing the released CLI, [set up a named workspace](docs/workspace-guide.md#create-your-persistent-workspace) on your own Linux host. Use rootless Podman or Docker, bring the image your agent needs, and reuse that workspace across sessions. The optional KVM microVM preview needs a compatible Linux host and an operator-prepared guest.
 
 ## Guides
 
