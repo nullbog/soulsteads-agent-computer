@@ -98,6 +98,39 @@ if bash ./install.sh --version "$tag" --release-dir "$root/packaged" --bin-dir "
 cmp -- "$root/payload/agent-computer" "$root/packaged-install/agent-computer"
 if bash packaging/package-release.sh "$tag" "$root/payload/agent-computer" "$root/payload/LICENSE" "$root/packaged"; then exit 1; fi
 
+# Treat a cut in the final invocation like any incomplete top-level command.
+{ sed '$d' ./install.sh; printf '%s' 'if true; then agent_computer_install'; } |
+    HOME="$root/partial-home" bash 2>"$root/partial-error" && exit 1
+[ ! -e "$root/partial-home" ]
+
+# Test the bare streamed command via the real installer, with a local release
+# fixture standing in for GitHub transport across all CI architectures.
+tag=v0.2.0
+make_release 0.2.0
+chmod 0755 "$root/payload/agent-computer"
+bash packaging/package-release.sh "$tag" "$root/payload/agent-computer" "$root/payload/LICENSE" "$root/pinned"
+asset="agent-computer-$tag-$target.tar.gz"
+cp -- "$root/pinned/$asset.sha256" "$root/pinned/SHA256SUMS"
+mkdir "$root/mockbin" "$root/piped-home"
+cat > "$root/mockbin/curl" <<'CURL'
+#!/usr/bin/env bash
+set -euo pipefail
+url=${!#}
+base=https://github.com/soulsteads/soulsteads-agent-computer/releases/download/v0.2.0/
+[[ "$url" = "$base"* && "${url#"$base"}" != */* ]]
+while [ "$#" -gt 1 ]; do
+    if [ "$1" = --output ]; then
+        cp -- "$PINNED_FIXTURE/${url#"$base"}" "$2"
+        exit 0
+    fi
+    shift
+done
+exit 2
+CURL
+chmod 0755 "$root/mockbin/curl"
+cat ./install.sh | HOME="$root/piped-home" PATH="$root/mockbin:$PATH" PINNED_FIXTURE="$root/pinned" bash
+[ "$("$root/piped-home/.local/bin/agent-computer" --version)" = "agent-computer 0.2.0" ]
+
 # A complete top-level function definition without its EOF invocation is inert.
 sed '$d' ./install.sh | HOME="$root/partial-home" bash -s -- --version "$tag" --release-dir "$root/release"
 [ ! -e "$root/partial-home" ]

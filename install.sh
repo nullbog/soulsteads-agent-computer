@@ -7,7 +7,8 @@ agent_computer_install() (
     die() { printf 'agent-computer install: %s\n' "$*" >&2; exit 1; }
     usage() {
         cat <<'USAGE'
-Usage: bash install.sh --version vX.Y.Z [--bin-dir ABSOLUTE_PATH]
+Usage: bash install.sh                       # install the pinned public release
+       bash install.sh --version vX.Y.Z [--bin-dir ABSOLUTE_PATH]
        bash install.sh --version vX.Y.Z --release-dir ABSOLUTE_PATH [--bin-dir ABSOLUTE_PATH]
        bash install.sh --version vX.Y.Z --github-cli [--bin-dir ABSOLUTE_PATH]
 
@@ -18,6 +19,10 @@ This does not install Podman, change permissions, or start a service.
 USAGE
     }
 
+    # A bare install uses the reviewed public release; explicit commands keep their tag.
+    if [ "$#" -eq 0 ]; then
+        set -- --version v0.2.0
+    fi
     tag='' bindir='' release_dir='' via_gh=false
     while [ "$#" -gt 0 ]; do
         case "$1" in
@@ -163,4 +168,4 @@ USAGE
         *) printf 'Add %s to your PATH to run agent-computer by name.\n' "$bindir" ;;
     esac
 )
-agent_computer_install "$@"
+if true; then agent_computer_install "$@"; fi

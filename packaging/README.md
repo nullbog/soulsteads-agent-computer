@@ -15,10 +15,10 @@ Linux qualification uses Ubuntu 24.04. Check the Debian runtime requirements wit
 
 ## Bash
 
-This version-pinned command downloads the installer and selects the native archive for your host. It checks the exact archive checksum from the release and runs the version check before replacing `~/.local/bin/agent-computer`. It stores the matching license and notices under a hidden directory beside the executable.
+The installer pins v0.2.0 and selects the native archive for your host. It checks the exact archive checksum from the release and runs the version check before replacing `~/.local/bin/agent-computer`. It stores the matching license and notices under a hidden directory beside the executable.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-computer/v0.2.0/install.sh -o agent-computer-install.sh && bash agent-computer-install.sh --version v0.2.0
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-computer/main/install.sh | bash
 ```
 
 From the repository, use a previously downloaded archive and manifest with an absolute path. Choose a separate destination to test before upgrading.
