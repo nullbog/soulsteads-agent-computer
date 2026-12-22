@@ -31,7 +31,7 @@ Use Agent Computer alongside an agent you already run. You can operate workspace
 Install the published CLI without cloning the repository:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-computer/main/install.sh | bash
+(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-computer/main/install.sh | bash)
 ```
 
 The installer pins v0.2.0, checks the selected archive against the release manifest and installs to `~/.local/bin`. See [release verification and Homebrew](packaging/README.md#homebrew) for alternatives and offline use.
