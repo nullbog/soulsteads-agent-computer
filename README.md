@@ -1,8 +1,32 @@
 # Soulsteads Agent Computer
 
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
+[![GitHub Actions checks](https://github.com/soulsteads/soulsteads-agent-computer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/soulsteads/soulsteads-agent-computer/actions/workflows/ci.yml)
+[![Latest GitHub release](https://img.shields.io/github/v/release/soulsteads/soulsteads-agent-computer)](https://github.com/soulsteads/soulsteads-agent-computer/releases/latest)
+![Status: early developer preview](https://img.shields.io/badge/status-early%20developer%20preview-yellow)
+
+**[Before you start](#before-you-start) · [Install the CLI](#install-the-cli) · [Create a workspace](#create-your-persistent-workspace) · [Guides](#guides)**
+
 **Give your agent a place to work that outlasts the chat.**
 
 An agent can do useful work in one session and still leave you asking, “Where did it put the report?” Agent Computer gives it a dedicated Linux workspace for inputs, drafts, and finished files. The workspace survives a container stop, so a new session can pick up the files without starting over. You can retrieve work yourself or open a local browser preview to see the same page the agent is using.
+
+## Before you start
+
+- **The CLI and the workspace host are different things.** The CLI is built
+  for Linux and macOS on x86-64 and ARM64, but running a workspace requires a
+  Linux host with a supported rootless Podman or Docker engine. The macOS CLI
+  does not provision that Linux host, an engine, or a VM.
+- **No Windows package is published.** Use a Linux host for the workspace
+  itself.
+- **This is an early developer preview for trusted local agents and
+  operators.** The local Linux lifecycle, bounded guest command CLI, and
+  workspace-bound stdio MCP adapter are implemented; full desktop access is
+  still in development.
+- **First success:** install the CLI, run `agent-computer --version`, then on
+  the Linux host run `agent-computer doctor` before you create a workspace. A
+  `running` status after `init` and `start` means the workspace is ready;
+  `stop` preserves its files for the next session.
 
 ## What you can do with it
 
@@ -59,3 +83,5 @@ After installing the released CLI, [set up a named workspace](docs/workspace-gui
 - [Roadmap](ROADMAP.md) · [Packaging](packaging/README.md)
 
 [Apache-2.0](LICENSE)
+
+Part of [Soulsteads](https://github.com/soulsteads), team agent infrastructure — see the [full lineup](https://github.com/soulsteads/soulsteads#what-you-can-do).
